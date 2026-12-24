@@ -1,0 +1,7 @@
+{
+  "display_name": "KID Engine",
+  "android_context": "optional",
+  "implementations": [
+    {"family_id": "kid-engine", "plugin_id": "shinki.emu.kid-engine"}
+  ]
+}
