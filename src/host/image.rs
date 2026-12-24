@@ -50,7 +50,15 @@ impl Image {
                 ]
                 .contains(&format)
                 .then_some(0);
-                let src = WICConvertBitmapSource(&GUID_WICPixelFormat32bppRGBA, &frame)?;
+                let src = factory.CreateFormatConverter()?;
+                src.Initialize(
+                    &frame,
+                    &GUID_WICPixelFormat32bppRGBA,
+                    WICBitmapDitherTypeNone,
+                    None::<&IWICPalette>,
+                    0.0,
+                    WICBitmapPaletteTypeCustom,
+                )?;
                 let mut rgba = vec![0; (w * h * 4) as usize];
                 src.CopyPixels(std::ptr::null(), w * 4, &mut rgba)?;
                 Ok((
