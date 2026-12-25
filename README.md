@@ -1,12 +1,11 @@
-# KID Engine
+# Shinki KID Engine
 
-Experimental Windows x64 core for ShinkiEMU, native ABI v4. The plugin
+Experimental native core for ShinkiEMU, native ABI v4. The plugin
 ID is `shinki.emu.kid-engine`. The engine family is `kid-engine`.
 
 Open your own Never7 Windows installation or the extracted PSP game
 directory for Ever17 Premium (ULJM05437 1.01) or Never7 (ULJM05433
-1.01 English patch). PSP detection needs Manager commit 54655344 or
-a later build containing that probe. Direct ISO loading is unsupported.
+1.01 English patch). PSP detection needs Manager 0.8.1 or later. Direct ISO loading is unsupported.
 Use a separate save profile. Original save interchange is unverified.
 
 Known limits include missing PC images, some PSP visual differences,
@@ -15,8 +14,17 @@ Movie playback requires KID_ENGINE_FFMPEG set to an absolute path to a
 trusted FFmpeg executable before starting Manager. Do not use a decoder
 from an untrusted game folder. No game files or FFmpeg are included.
 
-Build with Rust on Windows using cargo build --locked --release --lib.
-Run cargo test --locked. Sample-dependent tests require local inputs.
-The headless-null feature is for device-free validation only.
+CoreKit targets Windows and Linux x64, macOS and Android arm64/x64,
+and iOS and OpenHarmony arm64. The latter two produce signed-host inputs
+for Manager assembly. Building a target does not establish game compatibility.
+Windows retains WIC, GDI and Media Foundation. Other native targets use
+the game font or Noto Sans JP, and portable image and audio decoders.
+JPEG XR and Windows-only codecs are unavailable there. Movies using
+an external FFmpeg executable are intended for desktop hosts.
+
+Build with cargo build --locked --release --lib. Run cargo test --locked.
+Sample-dependent tests require local inputs. Kira submits stereo 48 kHz
+PCM to Manager. For headless playback select --audio-device nullaudiodevice.
+When no output service is present the mixer runs on a clocked null sink.
 
 GPL-3.0-only. See LICENSE-GPL-3.0 and THIRD_PARTY_NOTICES.md.

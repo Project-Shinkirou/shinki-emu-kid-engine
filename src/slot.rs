@@ -69,11 +69,9 @@ impl Slot {
         self.bytes[i + name.len()] = 0;
         Ok(())
     }
-    #[cfg(windows)]
     pub(crate) fn choice_pending(&self) -> bool {
         self.bytes[103] != 0
     }
-    #[cfg(windows)]
     pub(crate) fn set_choice_pending(&mut self, value: bool) {
         self.bytes[103] = u8::from(value);
     }

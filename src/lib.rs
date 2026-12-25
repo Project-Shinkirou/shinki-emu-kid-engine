@@ -220,7 +220,6 @@ pub fn identify(d: &[u8]) -> Payload {
     }
 }
 pub mod bip;
-#[cfg(windows)]
 mod host;
 pub mod psmf;
 pub mod scene;

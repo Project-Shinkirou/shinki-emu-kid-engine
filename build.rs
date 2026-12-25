@@ -10,6 +10,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "LICENSE-MIT",
         "LICENSE-GPL-3.0",
         "THIRD_PARTY_NOTICES.md",
+        "Resources/OFL-NotoSansJP.txt",
     ] {
         println!("cargo:rerun-if-changed={file}");
         manifest.licenses.push(BuildAsset {

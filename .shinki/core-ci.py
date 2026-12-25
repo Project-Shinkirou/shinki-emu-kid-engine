@@ -22,17 +22,29 @@ def redist():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--target', required=True, choices=['x86_64-pc-windows-msvc'])
-    parser.add_argument('--mode', required=True, choices=['standalone'])
+    signed = {'aarch64-apple-ios', 'aarch64-unknown-linux-ohos'}
+    windows = 'x86_64-pc-windows-msvc'
+    targets = signed | {windows, 'x86_64-unknown-linux-gnu', 'aarch64-apple-darwin',
+                        'x86_64-apple-darwin', 'aarch64-linux-android', 'x86_64-linux-android'}
+    parser.add_argument('--target', required=True, choices=sorted(targets))
+    parser.add_argument('--mode', required=True, choices=['standalone', 'signed-input'])
     parser.add_argument('--out', required=True, type=Path)
     args = parser.parse_args()
+    if (args.target in signed) != (args.mode == 'signed-input'):
+        parser.error('iOS and OHOS require signed-input, desktop and Android require standalone')
     args.out.mkdir(parents=True, exist_ok=True)
-    env = dict(os.environ, VCToolsRedistDir=str(redist()))
-    if path := env.get('GITHUB_ENV'):
-        with open(path, 'a', encoding='utf-8') as output:
-            print('VCToolsRedistDir=' + env['VCToolsRedistDir'], file=output)
+    env = os.environ.copy()
     flags = ['--locked', '--target', args.target]
-    subprocess.run(['cargo', 'test', *flags, '--workspace', '--lib', '--tests'], cwd=ROOT, env=env, check=True)
+    if args.target == windows:
+        env['VCToolsRedistDir'] = str(redist())
+        if path := env.get('GITHUB_ENV'):
+            with open(path, 'a', encoding='utf-8') as output:
+                print('VCToolsRedistDir=' + env['VCToolsRedistDir'], file=output)
+        subprocess.run(['cargo', 'test', *flags, '--workspace', '--lib', '--tests'], cwd=ROOT, env=env, check=True)
+    if args.target == 'aarch64-apple-ios':
+        name = 'shinki.emu.kid-engine'
+        env['RUSTFLAGS'] = (env.get('RUSTFLAGS', '') +
+                            f' -C link-arg=-Wl,-install_name,@rpath/{name}.framework/{name}').strip()
     with (args.out / 'cargo.jsonl').open('wb') as log:
         subprocess.run(['cargo', 'build', *flags, '--release', '--lib', '-p', 'kid-engine',
                         '--message-format=json'], cwd=ROOT, env=env, stdout=log, check=True)

@@ -1,4 +1,5 @@
 use std::io;
+#[cfg(windows)]
 use windows::Win32::{Graphics::Imaging::*, System::Com::*};
 pub struct Image {
     pub w: usize,
@@ -22,6 +23,25 @@ impl Image {
                 reserved,
             ));
         }
+        #[cfg(not(windows))]
+        {
+            let reader = image::ImageReader::new(io::Cursor::new(bytes)).with_guessed_format()?;
+            let (w, h) = reader.into_dimensions().map_err(io::Error::other)?;
+            if w == 0 || h == 0 || u64::from(w) * u64::from(h) > 32 * 1024 * 1024 {
+                return Err(crate::invalid());
+            }
+            let image = image::load_from_memory(bytes).map_err(io::Error::other)?;
+            let reserved = (!image.color().has_alpha()).then_some(0);
+            Ok((
+                Image {
+                    w: w as usize,
+                    h: h as usize,
+                    rgba: image.into_rgba8().into_raw(),
+                },
+                reserved,
+            ))
+        }
+        #[cfg(windows)]
         fn wic(bytes: &[u8]) -> windows::core::Result<(Image, Option<u8>)> {
             // The stream borrows the compressed buffer until all WIC interfaces drop.
             // COM is initialized and balanced on the decoding thread.
@@ -71,6 +91,7 @@ impl Image {
                 ))
             }
         }
+        #[cfg(windows)]
         wic(bytes).map_err(|e| {
             if crate::identify(bytes) == crate::Payload::Cps {
                 io::Error::new(

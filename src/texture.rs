@@ -42,7 +42,6 @@ fn prt_plane(data: &[u8], w: usize, h: usize, bpp: usize) -> Result<(&[u8], usiz
 
 /// N 1DF27 / D 23CA7 use the index bytes directly, even with a
 /// non-grayscale palette. Ignore padding and the optional opacity tail.
-#[cfg(windows)]
 pub(crate) fn prt_mask(data: &[u8], w: usize, h: usize) -> Result<impl Iterator<Item = u8> + '_> {
     if !data.starts_with(b"PRT\0")
         || short(data, 6)? != 8

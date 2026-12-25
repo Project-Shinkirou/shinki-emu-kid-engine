@@ -6,6 +6,7 @@ use crate::{
     scene::{Action, Machine},
     texture,
 };
+use chrono::Datelike;
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
@@ -1090,9 +1091,9 @@ impl Player {
                 }
                 Action::Calendar { month, day } => {
                     // SAFETY: the API returns an owned SYSTEMTIME without input pointers.
-                    let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
-                    self.vm.registers.write(month, now.wMonth as i16)?;
-                    self.vm.registers.write(day, now.wDay as i16)?;
+                    let now = chrono::Local::now();
+                    self.vm.registers.write(month, now.month() as i16)?;
+                    self.vm.registers.write(day, now.day() as i16)?;
                 }
                 Action::Progress { operation, index } => {
                     if operation == 23 {

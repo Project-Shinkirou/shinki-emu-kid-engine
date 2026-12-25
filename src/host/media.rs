@@ -1,12 +1,15 @@
 use kira::{Frame, sound::static_sound::StaticSoundData};
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(windows)]
 use windows::Win32::{
     Foundation::{E_FAIL, E_INVALIDARG},
     Media::MediaFoundation::*,
     System::Com::*,
     UI::Shell::SHCreateMemStream,
 };
+#[cfg(windows)]
 pub(super) struct Apartment;
+#[cfg(windows)]
 impl Apartment {
     pub fn enter() -> windows::core::Result<Option<Self>> {
         // A device backend may already own a different apartment. In that case
@@ -19,12 +22,15 @@ impl Apartment {
         Ok(Some(Self))
     }
 }
+#[cfg(windows)]
 impl Drop for Apartment {
     fn drop(&mut self) {
         unsafe { CoUninitialize() }
     }
 }
+#[cfg(windows)]
 struct Foundation;
+#[cfg(windows)]
 impl Drop for Foundation {
     fn drop(&mut self) {
         unsafe {
@@ -34,6 +40,7 @@ impl Drop for Foundation {
 }
 /// Run on the native worker. Stream owns a copy and all COM references are
 /// released before the platform is shut down on the same thread.
+#[cfg(windows)]
 pub fn audio(data: &[u8], cancel: &AtomicBool) -> windows::core::Result<StaticSoundData> {
     unsafe {
         let _apt = Apartment::enter()?;
@@ -117,7 +124,7 @@ use std::{
     path::Path,
     sync::{
         Arc,
-        mpsc::{Receiver, SyncSender, sync_channel},
+        mpsc::{Receiver, sync_channel},
     },
     thread::JoinHandle,
     time::{Duration, Instant},
@@ -204,11 +211,15 @@ impl Movie {
                     if let Some(timeline) = avi::timeline(&bytes) {
                         tx.send(Packet::Timeline(timeline))
                             .map_err(|_| crate::invalid())?;
-                        if timeline.h264 && ffmpeg::available() {
+                        if (!cfg!(windows) || timeline.h264) && ffmpeg::available() {
                             let mut published = false;
                             let result =
                                 ffmpeg::read_avi(&bytes, timeline, &tx, &cancel, &mut published);
-                            if result.is_ok() || published || cancel.load(Ordering::Acquire) {
+                            if !cfg!(windows)
+                                || result.is_ok()
+                                || published
+                                || cancel.load(Ordering::Acquire)
+                            {
                                 return result;
                             }
                             // The native reader can still start if no packet
@@ -216,6 +227,12 @@ impl Movie {
                             eprintln!("KID AVI decoder unavailable, trying Media Foundation");
                         }
                     }
+                    #[cfg(not(windows))]
+                    return Err(io::Error::new(
+                        io::ErrorKind::Unsupported,
+                        "KID AVI requires FFmpeg and a valid timeline",
+                    ));
+                    #[cfg(windows)]
                     read_movie(&bytes, &tx, &cancel).map_err(io::Error::other)
                 });
                 if let Err(e) = result {
@@ -360,9 +377,10 @@ impl Movie {
     }
 }
 
+#[cfg(windows)]
 fn read_movie(
     bytes: &[u8],
-    tx: &SyncSender<Packet>,
+    tx: &std::sync::mpsc::SyncSender<Packet>,
     cancel: &AtomicBool,
 ) -> windows::core::Result<()> {
     // All native sample and reader objects stay on this thread. Only owned

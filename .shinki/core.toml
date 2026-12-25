@@ -1,2 +1,9 @@
 repo = "https://github.com/Project-Shinkirou/shinki-emu-kid-engine"
 plugin_id = "shinki.emu.kid-engine"
+
+[ohos]
+producer = "kid-engine"
+library_package = "kid-engine"
+
+[ohos.targets]
+aarch64-unknown-linux-ohos = { soname = "libshinki_emu_kid_engine.so", workflow = true }

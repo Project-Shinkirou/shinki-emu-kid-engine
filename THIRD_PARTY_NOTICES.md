@@ -4,4 +4,6 @@ The native ABI adapter and the session lease/worker plumbing adapt Project-Shink
 
 Format references include Sebastian Hagen's e17p (https://github.com/uyjulian/e17p), the Infinity PSP translation tooling (https://github.com/DreamTrad/Infinity-PSP-TL), the MultimediaWiki ADX description and FFmpeg's ADX coefficient documentation and implementation. The reference projects are not bundled. No original game program, assets, scripts, fonts, save files or firmware are distributed here.
 
-The Windows release is GPL-3.0-only. The packaging workflow generates Rust dependency notices and pinned sources from the build. FFmpeg is an external executable and is not distributed in this package.
+The native release is GPL-3.0-only. The packaging workflow generates Rust dependency notices and pinned sources from the build. FFmpeg is an external executable and is not distributed in this package.
+
+Non-Windows builds embed Noto Sans JP for text fallback. See Resources/OFL-NotoSansJP.txt for its SIL Open Font License and attribution.

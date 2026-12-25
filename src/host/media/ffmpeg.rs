@@ -1,7 +1,6 @@
 use super::{Frame, Image, Packet, StaticSoundData};
 use std::{
     io::{self, Read, Write},
-    os::windows::process::CommandExt,
     path::PathBuf,
     process::{Command, Stdio},
     sync::{
@@ -30,7 +29,10 @@ fn decode<T>(
     flags: &[&str],
     consumer: impl FnOnce(&mut dyn Read) -> io::Result<T>,
 ) -> io::Result<T> {
-    let mut process = Command::new(decoder()?)
+    let mut command = Command::new(decoder()?);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x08000000);
+    let mut process = command
         .args([
             "-nostdin",
             "-loglevel",
@@ -46,7 +48,6 @@ fn decode<T>(
         ])
         .args(flags)
         .arg("pipe:1")
-        .creation_flags(0x08000000)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

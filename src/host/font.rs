@@ -232,6 +232,15 @@ impl Face {
         {
             return Ok(glyph);
         }
+        #[cfg(not(windows))]
+        if self.system.is_none() {
+            let bytes = include_bytes!("../../Resources/NotoSansJP-Variable.ttf");
+            self.system = Some(
+                fontdue::Font::from_bytes(&bytes[..], Default::default())
+                    .map_err(io::Error::other)?,
+            );
+        }
+        #[cfg(windows)]
         if self.system.is_none() {
             let folder = std::env::var_os("WINDIR").ok_or_else(invalid)?;
             let candidates = if self.simsun {

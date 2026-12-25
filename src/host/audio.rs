@@ -10,85 +10,71 @@ use std::{
     sync::atomic::AtomicBool,
 };
 
-#[cfg(not(any(test, feature = "headless-null")))]
-use kira::DefaultBackend as PlaybackBackend;
+use kira::backend::{Backend, Renderer};
+use shinki_emu_sdk::{host_audio::HostAudioSink, runtime::AudioSink};
+use std::sync::{Arc, mpsc};
 
-#[cfg(any(test, feature = "headless-null"))]
-use null_audio::NullAudioDevice as PlaybackBackend;
-
-// Standalone headless tests bypass Manager. Drive Kira's device-free
-// backend at wall speed so voice waits, fades and meters stay active.
-#[cfg(any(test, feature = "headless-null"))]
-mod null_audio {
-    use kira::backend::{
-        Backend, Renderer,
-        mock::{MockBackend, MockBackendSettings},
-    };
-    use std::{
-        io,
-        sync::mpsc,
-        thread,
-        time::{Duration, Instant},
-    };
-
-    pub(super) struct NullAudioDevice {
-        backend: Option<MockBackend>,
-        frames: usize,
-        worker: Option<(mpsc::Sender<()>, thread::JoinHandle<()>)>,
+/// Kira only mixes. Manager owns device selection, including clocked null output.
+/// For isolated tests with no services the same renderer uses a wall-clock sink.
+struct PlaybackBackend {
+    sink: Option<Arc<HostAudioSink>>,
+    frames: usize,
+    worker: Option<(mpsc::Sender<()>, std::thread::JoinHandle<()>)>,
+}
+impl Backend for PlaybackBackend {
+    type Settings = Option<Arc<HostAudioSink>>;
+    type Error = io::Error;
+    fn setup(sink: Self::Settings, frames: usize) -> io::Result<(Self, u32)> {
+        Ok((
+            Self {
+                sink,
+                frames,
+                worker: None,
+            },
+            48000,
+        ))
     }
-
-    impl Backend for NullAudioDevice {
-        type Settings = ();
-        type Error = io::Error;
-
-        fn setup(_: (), frames: usize) -> io::Result<(Self, u32)> {
-            let (backend, rate) =
-                MockBackend::setup(MockBackendSettings { sample_rate: 48000 }, frames)
-                    .map_err(|()| io::Error::other("null audio setup"))?;
-            Ok((
-                Self {
-                    backend: Some(backend),
-                    frames,
-                    worker: None,
-                },
-                rate,
-            ))
-        }
-
-        fn start(&mut self, renderer: Renderer) -> io::Result<()> {
-            let mut backend = self.backend.take().ok_or_else(crate::invalid)?;
-            backend
-                .start(renderer)
-                .map_err(|()| io::Error::other("null audio start"))?;
-            let period = Duration::from_secs_f64(self.frames as f64 / 48000.0);
-            let (tx, rx) = mpsc::channel();
-            let worker = thread::Builder::new()
-                .name("nullaudiodevice".into())
-                .spawn(move || {
-                    let mut deadline = Instant::now();
-                    loop {
-                        backend.on_start_processing();
-                        backend.process();
-                        deadline += period;
-                        if !matches!(
-                            rx.recv_timeout(deadline.saturating_duration_since(Instant::now())),
-                            Err(mpsc::RecvTimeoutError::Timeout)
-                        ) {
-                            break;
+    fn start(&mut self, mut renderer: Renderer) -> io::Result<()> {
+        use std::time::{Duration, Instant};
+        let frames = self.frames;
+        let sink = self.sink.clone();
+        let (tx, rx) = mpsc::channel();
+        let worker = std::thread::Builder::new()
+            .name("kid-pcm".into())
+            .spawn(move || {
+                let mut samples = vec![0.0; frames * 2];
+                let period = Duration::from_secs_f64(frames as f64 / 48000.0);
+                let mut deadline = Instant::now();
+                loop {
+                    renderer.on_start_processing();
+                    renderer.process(&mut samples, 2);
+                    if let Some(host) = &sink {
+                        match host.write(samples) {
+                            Ok(Some(buffer)) => samples = buffer,
+                            _ => break,
                         }
                     }
-                })?;
-            self.worker = Some((tx, worker));
-            Ok(())
-        }
+                    deadline += period;
+                    if !matches!(
+                        rx.recv_timeout(deadline.saturating_duration_since(Instant::now())),
+                        Err(mpsc::RecvTimeoutError::Timeout)
+                    ) {
+                        break;
+                    }
+                }
+            })?;
+        self.worker = Some((tx, worker));
+        Ok(())
     }
-
-    impl Drop for NullAudioDevice {
-        fn drop(&mut self) {
-            if let Some((tx, worker)) = self.worker.take() {
-                drop(tx);
-                let _ = worker.join();
+}
+impl Drop for PlaybackBackend {
+    fn drop(&mut self) {
+        if let Some((tx, worker)) = self.worker.take() {
+            drop(tx);
+            if let Some(host) = &self.sink {
+                let _ = host.cancel();
             }
+            let _ = worker.join();
         }
     }
 }
@@ -168,8 +154,20 @@ pub struct Audio {
     retiring_music: Option<StaticSoundHandle>,
     voice: Option<Archive>,
     effects: Option<Archive>,
-    output: Option<AudioManager<PlaybackBackend>>,
+    pub(super) sink: Option<Arc<HostAudioSink>>,
+    output: Option<Arc<std::sync::Mutex<AudioManager<PlaybackBackend>>>>,
     active: std::collections::BTreeMap<usize, StaticSoundHandle>,
+}
+impl Drop for Audio {
+    fn drop(&mut self) {
+        for handle in self
+            .active
+            .values_mut()
+            .chain(self.retiring_music.iter_mut())
+        {
+            handle.stop(Self::ramp(0));
+        }
+    }
 }
 impl Audio {
     #[cfg(all(test, debug_assertions))]
@@ -211,11 +209,17 @@ impl Audio {
             mode: Default::default(),
             #[cfg(debug_assertions)]
             report: None,
+            sink: None,
             output: None,
             active: Default::default(),
         })
     }
     pub(super) fn inherit_playback(&mut self, other: &Self) {
+        // Restores may start a new track before the previous game is dropped.
+        // Share its single producer and retire only the old game’s handles.
+        self.sink.clone_from(&other.sink);
+        self.output.clone_from(&other.output);
+        self.mode.clone_from(&other.mode);
         if self.file_playback.is_some() {
             self.file_playback.clone_from(&other.file_playback);
         }
@@ -397,9 +401,10 @@ impl Audio {
         data: &[u8],
         cancel: &AtomicBool,
     ) -> io::Result<kira::sound::static_sound::StaticSoundData> {
-        shinki_emu_sdk::decode_audio(data, 48000 * 600, cancel)
-            .or_else(|_| super::media::audio(data, cancel))
-            .map_err(io::Error::other)
+        let decoded = shinki_emu_sdk::decode_audio(data, 48000 * 600, cancel);
+        #[cfg(windows)]
+        let decoded = decoded.or_else(|_| super::media::audio(data, cancel));
+        decoded.map_err(io::Error::other)
     }
     pub fn cue(
         &mut self,
@@ -548,7 +553,8 @@ impl Audio {
         pcm: kira::sound::static_sound::StaticSoundData,
     ) -> io::Result<()> {
         if self.output.is_none() {
-            let mut settings = AudioManagerSettings::default();
+            let mut settings = AudioManagerSettings::<PlaybackBackend>::default();
+            settings.backend_settings = self.sink.clone();
             settings
                 .main_track_builder
                 .add_built_effect(Box::new(self.mode.clone()));
@@ -560,7 +566,9 @@ impl Audio {
                     .add_built_effect(Box::new(Meter(peak.clone())));
                 self.report = Some(PeakReport(peak));
             }
-            self.output = Some(AudioManager::new(settings).map_err(io::Error::other)?)
+            self.output = Some(Arc::new(std::sync::Mutex::new(
+                AudioManager::new(settings).map_err(io::Error::other)?,
+            )))
         }
         let sound = if channel == 0 && pcm.settings.loop_region.is_none() {
             pcm.loop_region(..)
@@ -570,8 +578,10 @@ impl Audio {
         // Preserve the old channel if the output rejects its replacement.
         let handle = self
             .output
-            .as_mut()
+            .as_ref()
             .ok_or_else(crate::invalid)?
+            .lock()
+            .map_err(|_| crate::invalid())?
             .play(sound)
             .map_err(io::Error::other)?;
         if channel == 0 {

@@ -1,4 +1,5 @@
 use super::{Game, Image};
+use chrono::Timelike;
 use std::io;
 
 // Both PC renderers advance by encoded bytes in the active ANSI code page.
@@ -151,9 +152,8 @@ impl Game {
     pub(super) fn review_command(&mut self, mode: i32) -> io::Result<()> {
         match mode {
             0 => {
-                // SAFETY: GetSystemTime returns a SYSTEMTIME by value.
-                let utc = unsafe { windows::Win32::System::SystemInformation::GetSystemTime() };
-                let name = format!("review{}", utc.wHour % 4);
+                let utc = chrono::Utc::now();
+                let name = format!("review{}", utc.hour() % 4);
                 let bg = super::image(&mut self.system, name.as_bytes())?;
                 self.surfaces.install(28, bg, 0, &[])?;
                 if let Ok(key) = super::image(&mut self.system, b"meskey") {

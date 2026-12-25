@@ -6,6 +6,7 @@ use crate::{
     sc3::Script,
     vm::{Event, State, Text, deferred_dialogue},
 };
+use chrono::{Datelike, Timelike};
 use std::{collections::BTreeMap, io, path::Path, sync::Arc};
 
 fn stem(n: &[u8]) -> &[u8] {
@@ -96,18 +97,16 @@ fn character(
 // N 2250 / D 2180 use UTC fields and the multimedia clock, not
 // the scene timer. The CRT generator is shared across all SC3 tasks.
 fn startup_seed() -> u32 {
-    // SAFETY: both APIs return values and take no pointer arguments.
-    let (utc, ticks) = unsafe {
-        (
-            windows::Win32::System::SystemInformation::GetSystemTime(),
-            windows::Win32::Media::timeGetTime(),
-        )
-    };
+    let utc = chrono::Utc::now();
+    #[cfg(windows)]
+    let ticks = unsafe { windows::Win32::Media::timeGetTime() };
+    #[cfg(not(windows))]
+    let ticks = utc.timestamp_millis() as u32;
     ticks
-        .wrapping_add(u32::from(utc.wYear))
-        .wrapping_add(u32::from(utc.wMonth) * u32::from(utc.wDay))
-        .wrapping_add(u32::from(utc.wDayOfWeek) * u32::from(utc.wHour))
-        .wrapping_sub(u32::from(utc.wMinute) * u32::from(utc.wSecond))
+        .wrapping_add(u32::from(utc.year() as u16))
+        .wrapping_add(u32::from(utc.month()) * u32::from(utc.day()))
+        .wrapping_add(u32::from(utc.weekday().num_days_from_sunday()) * u32::from(utc.hour()))
+        .wrapping_sub(u32::from(utc.minute()) * u32::from(utc.second()))
 }
 
 fn anchor(position: i32) -> Option<i32> {

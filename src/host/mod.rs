@@ -130,7 +130,7 @@ unsafe extern "C" fn describe(output: *mut abi::Descriptor, error: *mut abi::Err
                 format_count: 2,
                 configuration: ptr::null(),
                 configuration_count: 0,
-                display_name: abi::Bytes::from_static(b"KID Engine"),
+                display_name: abi::Bytes::from_static(b"Shinki KID Engine"),
                 family_name: abi::Bytes::from_static(b"KID"),
                 render: abi::RenderExtentSupport::default(),
             });
@@ -215,6 +215,15 @@ unsafe extern "C" fn open(
         let mut services = Session::services(request.session_epoch, request.host.cancellation);
         session::check_cancelled(&services)?;
         let mut game = load_game(path)?;
+        // Session::stop joins the game worker. Dropping its mixer joins the
+        // audio worker before the host releases the request service context.
+        let sink = unsafe { shinki_emu_sdk::host_audio::HostAudioSink::from_request(request) }
+            .map_err(invalid)?
+            .map(std::sync::Arc::new);
+        match &mut game {
+            Game::Pc(g) => g.audio.sink = sink,
+            Game::Handheld(g) => g.audio.sink = sink,
+        }
         if matches!(&game,Game::Pc(pc) if pc.supports_display())
             && request.host.window.request.is_some()
             && request.host.window.invalidate.is_some()
@@ -456,6 +465,12 @@ unsafe extern "C" fn resolve_v1(
         unsafe { output.write(table) };
         return abi::OK;
     }
+    if version == abi::AUDIO_OUTPUT_VERSION
+        && unsafe { name.as_slice(128) } == Ok(abi::AUDIO_OUTPUT_EXTENSION)
+    {
+        unsafe { output.write(ptr::from_ref(&abi::AUDIO_OUTPUT_MARKER).cast()) };
+        return abi::OK;
+    }
     if version == abi::SESSION_PAUSE_VERSION
         && unsafe { name.as_slice(128) } == Ok(abi::SESSION_PAUSE_EXTENSION)
     {
@@ -463,6 +478,19 @@ unsafe extern "C" fn resolve_v1(
         return abi::OK;
     }
     abi::UNSUPPORTED
+}
+
+#[test]
+fn manager_pcm_contract() {
+    let mut table = ptr::null();
+    let name = abi::Bytes::new(abi::AUDIO_OUTPUT_EXTENSION);
+    unsafe {
+        assert_eq!(
+            extension(name, abi::AUDIO_OUTPUT_VERSION, &mut table),
+            abi::OK
+        );
+        assert_eq!(table, ptr::from_ref(&abi::AUDIO_OUTPUT_MARKER).cast());
+    }
 }
 
 #[test]

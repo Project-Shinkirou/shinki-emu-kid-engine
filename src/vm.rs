@@ -1,6 +1,5 @@
 use crate::{Result, invalid, sc3::Script};
 mod motion;
-#[cfg(windows)]
 pub(crate) use motion::trig;
 use std::io::{Error, ErrorKind};
 fn missing(op: u16) -> Error {
@@ -46,7 +45,6 @@ impl<'a> Reader<'a> {
         }
         Err(invalid())
     }
-    #[cfg(windows)]
     fn literal(&mut self) -> Option<i32> {
         match self.tokens().ok()?.as_slice() {
             [Token::Num(n)] => Some(*n),
@@ -86,7 +84,6 @@ pub(crate) fn binary(op: u8, a: i32, b: i32) -> Result<i32> {
 }
 /// Detached loads skip startup. Accept an unambiguous, literal 0113
 /// system-sheet declaration with a matching cell size; never evaluate code.
-#[cfg(windows)]
 pub(crate) fn declared_sheet<'a>(
     script: &Script<'a>,
     slot: i32,
@@ -116,7 +113,6 @@ pub(crate) fn declared_sheet<'a>(
         .then_some(first)
 }
 
-#[cfg(windows)]
 #[derive(Default)]
 pub(crate) struct SheetCycle {
     pub frames: Vec<(usize, u32)>,
@@ -125,7 +121,6 @@ pub(crate) struct SheetCycle {
 
 // Both cursor tasks first wait until their local flags become nonzero.
 // Only count a motion call guarded by that task's own wait loop.
-#[cfg(windows)]
 fn cursor_driver(script: &Script<'_>, mut r: Reader<'_>) -> Option<bool> {
     let start = script.code().len().checked_sub(r.0.len())?;
     let duration = match r.take(2).ok()? {
@@ -154,7 +149,6 @@ fn cursor_driver(script: &Script<'_>, mut r: Reader<'_>) -> Option<bool> {
 
 /// Recover only a literal, closed frame cycle attached to a published
 /// task handle. Computed frames remain the responsibility of the live VM.
-#[cfg(windows)]
 pub(crate) fn declared_cycle(script: &Script<'_>, handle: i32, sheet: u16) -> Option<SheetCycle> {
     let code = script.code();
     let mut labels = code.windows(3).enumerate().filter_map(|(at, bytes)| {
@@ -304,7 +298,6 @@ pub(crate) struct ReturnFrame {
     pub code_base: usize,
 }
 impl ReturnFrame {
-    #[cfg(windows)]
     pub(crate) fn at_label(
         script: usize,
         slot: i32,
@@ -679,7 +672,6 @@ impl State {
             );
         }
     }
-    #[cfg(windows)]
     pub(crate) fn publish_parked_stack(&mut self, task: &Self) {
         Self::write_stack(
             &mut self.registers,
@@ -875,7 +867,6 @@ impl State {
     }
     /// Recognize a resident wait followed by a global comparison branching
     /// back to that wait. Inspection must not evaluate random expressions.
-    #[cfg(windows)]
     pub(crate) fn polls_word(&self, script: &Script<'_>, word: i32, value: i32) -> Result<bool> {
         let mut r = Reader(script.code().get(self.pc..).ok_or_else(invalid)?);
         let mut op = u16::from_be_bytes(r.take(2)?.try_into().unwrap());
@@ -921,7 +912,6 @@ impl State {
     /// Inspect the current wait-and-branch loop without evaluating guest
     /// expressions or touching the live cursor. A matching branch must
     /// acknowledge the request by clearing that same flag at its target.
-    #[cfg(windows)]
     pub(crate) fn polls_flag(&self, script: &Script<'_>, flag: u16) -> Result<bool> {
         let mut r = Reader(script.code().get(self.pc..).ok_or_else(invalid)?);
         let mut first = true;
@@ -1478,12 +1468,10 @@ pub fn located_dialogue<'a>(bytes: &'a [u8], state: &State) -> Result<Vec<(usize
     parse_dialogue(bytes, |r| r.value(state))
 }
 
-#[cfg(windows)]
 pub(crate) struct Expression {
     tokens: Vec<Token>,
     end: usize,
 }
-#[cfg(windows)]
 impl Expression {
     pub(crate) fn evaluate(&self, state: &mut State) -> Result<i32> {
         // N 1A63 / D 1993 advance past each terminator before evaluation.
@@ -1491,7 +1479,6 @@ impl Expression {
         eval(&self.tokens, state)
     }
 }
-#[cfg(windows)]
 pub(crate) fn deferred_dialogue(
     bytes: &[u8],
     base: usize,
@@ -1555,7 +1542,6 @@ impl<'a> Reader<'a> {
 
 // Inspect without evaluating expressions. A load must not consume a
 // random draw or resolve task handles before restoring the variable bank.
-#[cfg(windows)]
 pub(crate) fn validate_dialogue_cursor(bytes: &[u8], cursor: usize) -> Result<()> {
     let mut r = Reader(bytes);
     let mut found = false;

@@ -1,12 +1,8 @@
 //! SC3 slot browser. The script polls it, handles confirmation, and decides
 //! whether to restore a story or write a record.
 use super::{Game, History, Image, Slot, companion};
-use std::{io, os::windows::fs::MetadataExt};
-use windows::Win32::{
-    Foundation::{FILETIME, SYSTEMTIME},
-    System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime},
-};
-
+use chrono::{Datelike, Timelike};
+use std::io;
 #[derive(Default)]
 pub(super) struct Browser {
     pub(super) candidate: Option<(u8, super::PendingRestore)>,
@@ -111,31 +107,21 @@ fn wide(n: impl std::fmt::Display) -> String {
         })
         .collect()
 }
-fn timestamp(time: u64) -> Option<String> {
-    let stamp = FILETIME {
-        dwLowDateTime: time as u32,
-        dwHighDateTime: (time >> 32) as u32,
-    };
-    let mut utc = SYSTEMTIME::default();
-    let mut t = SYSTEMTIME::default();
-    // SAFETY: both conversions use distinct, initialized input and output buffers.
-    unsafe {
-        FileTimeToSystemTime(&stamp, &mut utc).ok()?;
-        SystemTimeToTzSpecificLocalTime(None, &utc, &mut t).ok()?;
-    }
-    let (period, hour) = match t.wHour {
-        0..=11 => ("上午", t.wHour),
+fn timestamp(time: std::time::SystemTime) -> Option<String> {
+    let t: chrono::DateTime<chrono::Local> = time.into();
+    let (period, hour) = match t.hour() {
+        0..=11 => ("上午", t.hour()),
         12 => ("下午", 12),
         h => ("下午", h - 12),
     };
     Some(format!(
         "　　存储时间　　{}年{}月{}日　{}{}时{}分",
-        wide(t.wYear),
-        wide(t.wMonth),
-        wide(t.wDay),
+        wide(t.year() as u16),
+        wide(t.month()),
+        wide(t.day()),
         period,
         wide(hour),
-        wide(t.wMinute)
+        wide(t.minute())
     ))
 }
 
@@ -177,7 +163,7 @@ impl Game {
                 .slot_path(id)
                 .ok()
                 .and_then(|p| p.metadata().ok())
-                .and_then(|m| timestamp(m.last_write_time()))
+                .and_then(|m| timestamp(m.modified().ok()?))
                 .unwrap_or_default();
             self.browser.rows[index] = Some((slot, date));
             if self.browser.selected == Some(index) {
@@ -190,7 +176,7 @@ impl Game {
     fn slot_row(&self, id: u8) -> Option<(Slot, String)> {
         let path = self.slot_path(id).ok()?;
         let slot = self.read_number(id).ok()?;
-        let date = timestamp(path.metadata().ok()?.last_write_time()).unwrap_or_default();
+        let date = timestamp(path.metadata().ok()?.modified().ok()?).unwrap_or_default();
         Some((slot, date))
     }
     fn select_preview(&mut self, id: usize) -> io::Result<()> {

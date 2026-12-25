@@ -31,6 +31,8 @@ jobs:
     outputs:
       version: ${{ steps.release.outputs.version }}
       upload: ${{ steps.release.outputs.upload }}
+      matrix: ${{ steps.platforms.outputs.matrix }}
+      targets: ${{ steps.platforms.outputs.targets }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         if: github.event_name == 'push' && github.ref_type == 'tag'
@@ -40,6 +42,8 @@ jobs:
           persist-credentials: false
       - name: Resolve release inputs
         id: release
+        env:
+          MANUAL_VERSION: ${{ inputs.version }}
         shell: bash
         run: |
           set -euo pipefail
@@ -61,24 +65,48 @@ jobs:
             version="$GITHUB_REF_NAME"
             upload="true"
           elif [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
-            version="${{ inputs.version }}"
+            version="$MANUAL_VERSION"
             if [[ "${{ inputs.upload_reviewed_artifact }}" == "true" ]]; then
               upload="true"
             fi
           fi
           printf 'version=%s\nupload=%s\n' "$version" "$upload" >> "$GITHUB_OUTPUT"
 
+      - name: Select build and publication targets
+        id: platforms
+        shell: python
+        run: |
+          import json, os
+          rows = [
+              ("x86_64-pc-windows-msvc", "windows-2022", "standalone"),
+              ("x86_64-unknown-linux-gnu", "ubuntu-24.04", "standalone"),
+              ("aarch64-linux-android", "ubuntu-24.04", "standalone"),
+              ("x86_64-linux-android", "ubuntu-24.04", "standalone"),
+              ("aarch64-unknown-linux-ohos", "windows-2025", "signed-input"),
+              ("aarch64-apple-darwin", "macos-15", "standalone"),
+              ("x86_64-apple-darwin", "macos-15-intel", "standalone"),
+              ("aarch64-apple-ios", "macos-15", "signed-input"),
+          ]
+          if os.environ["GITHUB_REF_TYPE"] != "tag" or os.environ["GITHUB_EVENT_NAME"] != "push":
+              rows = rows[:1]
+          builds = [dict(target=t, runner=r, mode=m) for t, r, m in rows]
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              print("matrix=" + json.dumps(dict(include=builds)), file=out)
+              print("targets=" + json.dumps([b["target"] for b in builds]), file=out)
+
   core:
     needs: plan
-    if: >-
-      !cancelled() && (needs.plan.result == 'success' ||
-        (needs.plan.result == 'skipped' && (github.event_name != 'push' || github.ref_type != 'tag')))
-    uses: Project-Shinkirou/ShinkiEMU-CoreKit/.github/workflows/core-ci.yml@d6606c3ba475ada1dc6947c883eb70a29b8c57e4
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    uses: Project-Shinkirou/ShinkiEMU-CoreKit/.github/workflows/core-ci.yml@f107fa1ccccabf008d3663fa5fe34641a5dbbbd8
     with:
-      corekit-rev: d6606c3ba475ada1dc6947c883eb70a29b8c57e4
-      runner: windows-2022
-      target: x86_64-pc-windows-msvc
-      mode: standalone
+      corekit-rev: f107fa1ccccabf008d3663fa5fe34641a5dbbbd8
+      platform-setup: true
+      runner: ${{ matrix.runner }}
+      target: ${{ matrix.target }}
+      mode: ${{ matrix.mode }}
+      archive-signed-input: ${{ matrix.mode == 'signed-input' }}
       plugin-id: shinki.emu.kid-engine
       producer: kid-engine
       library-package: kid-engine
@@ -93,9 +121,9 @@ jobs:
     permissions:
       contents: write
       actions: read
-    uses: Project-Shinkirou/ShinkiEMU-CoreKit/.github/workflows/core-publish.yml@d6606c3ba475ada1dc6947c883eb70a29b8c57e4
+    uses: Project-Shinkirou/ShinkiEMU-CoreKit/.github/workflows/core-publish.yml@f107fa1ccccabf008d3663fa5fe34641a5dbbbd8
     with:
-      corekit-rev: d6606c3ba475ada1dc6947c883eb70a29b8c57e4
+      corekit-rev: f107fa1ccccabf008d3663fa5fe34641a5dbbbd8
       plugin-id: shinki.emu.kid-engine
-      targets: '["x86_64-pc-windows-msvc"]'
-      artifact-pattern: standalone-shinki.emu.kid-engine-*
+      targets: ${{ needs.plan.outputs.targets }}
+      artifact-pattern: '*-shinki.emu.kid-engine-*'

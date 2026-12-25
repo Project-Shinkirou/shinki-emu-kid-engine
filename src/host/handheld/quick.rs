@@ -1,5 +1,6 @@
 use super::{Layer, Player};
 use crate::{invalid, scene::Machine};
+use chrono::{Datelike, Timelike};
 use std::{
     collections::{BTreeMap, VecDeque},
     io,
@@ -43,16 +44,15 @@ impl Record {
     fn stamp(&mut self, frames: u32) {
         self.0[0xf0..0xf4].copy_from_slice(&frames.to_le_bytes());
         // A37C writes the RTC components in descending order of precision.
-        // SAFETY: this wrapper has no arguments and returns an owned SYSTEMTIME.
-        let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+        let t = chrono::Local::now();
         self.0[0xe9..0xee].copy_from_slice(&[
-            t.wSecond as u8,
-            t.wMinute as u8,
-            t.wHour as u8,
-            t.wDay as u8,
-            t.wMonth as u8,
+            t.second() as u8,
+            t.minute() as u8,
+            t.hour() as u8,
+            t.day() as u8,
+            t.month() as u8,
         ]);
-        self.short(0xee, t.wYear.wrapping_sub(2000));
+        self.short(0xee, (t.year() as u16).wrapping_sub(2000));
     }
     fn short(&mut self, at: usize, value: u16) {
         self.0[at..at + 2].copy_from_slice(&value.to_le_bytes())

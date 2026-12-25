@@ -2,7 +2,45 @@
 //! Guest pointers are only checked within the same initialized data section.
 use super::companion::{self, value};
 use std::{path::Path, sync::Arc};
+#[cfg(windows)]
 mod gdi;
+#[cfg(not(windows))]
+mod gdi {
+    pub(crate) struct Glyph {
+        pub width: usize,
+        pub origin: (i32, i32),
+        pub mask: Vec<u8>,
+    }
+    pub(super) struct Family {
+        pub name: String,
+    }
+    pub(super) fn families() -> Vec<Family> {
+        vec![Family {
+            name: "Noto Sans JP".into(),
+        }]
+    }
+    #[derive(Default)]
+    pub(super) struct Fonts;
+    impl Fonts {
+        pub(super) fn install(&mut self, _: usize, _: &[u8; 64], _: &str) -> Option<i32> {
+            None
+        }
+        pub(super) fn variant(
+            &mut self,
+            _: usize,
+            _: usize,
+            _: &Family,
+            height: i32,
+            _: i32,
+        ) -> Option<i32> {
+            Some(height)
+        }
+        // The caller rasterizes the chosen style with fontdue.
+        pub(super) fn glyph(&self, _: usize, _: char) -> Option<std::sync::Arc<Glyph>> {
+            None
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct Cell {

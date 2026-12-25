@@ -1,5 +1,6 @@
 //! PSP trace history. Native rows have a 0x2bc stride and wrap at 1000.
 use super::{Command, Player, panel::TextRun, quick::Record};
+use chrono::{Datelike, Timelike};
 const VISIBLE: usize = 9;
 use std::collections::VecDeque;
 use std::{io, sync::Arc};
@@ -230,11 +231,14 @@ impl Trace {
     // or a voice wait keeps the current line open, without exposing its tail.
     pub(super) fn marker(&mut self, label: &str) {
         // 48AC8 inserts three non-rewindable rows in the shared ring.
-        // SAFETY: GetLocalTime takes no arguments and returns a value.
-        let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+        let t = chrono::Local::now();
         let line = format!(
             "{label}　{:04}／{:02}／{:02}　{:02}：{:02}",
-            t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute
+            t.year() as u16,
+            t.month(),
+            t.day(),
+            t.hour(),
+            t.minute()
         );
         self.group = self.group.wrapping_add(1);
         self.current = Some(Row {
