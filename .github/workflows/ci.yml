@@ -109,9 +109,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
-    uses: Project-Shinkirou/ShinkiEMU-CoreKit/.github/workflows/core-ci.yml@c70dec523a5d769e9bd8216d9fbd18daa4bf90e4
+    uses: Project-Shinkirou/ShinkiEMU-CoreKit/.github/workflows/core-ci.yml@f9e6c40e1b03943141f2b6eea1f2fd459ff137a9
     with:
-      corekit-rev: c70dec523a5d769e9bd8216d9fbd18daa4bf90e4
+      corekit-rev: f9e6c40e1b03943141f2b6eea1f2fd459ff137a9
       platform-setup: true
       runner: ${{ matrix.runner }}
       target: ${{ matrix.target }}
@@ -131,9 +131,9 @@ jobs:
     permissions:
       contents: write
       actions: read
-    uses: Project-Shinkirou/ShinkiEMU-CoreKit/.github/workflows/core-publish.yml@c70dec523a5d769e9bd8216d9fbd18daa4bf90e4
+    uses: Project-Shinkirou/ShinkiEMU-CoreKit/.github/workflows/core-publish.yml@f9e6c40e1b03943141f2b6eea1f2fd459ff137a9
     with:
-      corekit-rev: c70dec523a5d769e9bd8216d9fbd18daa4bf90e4
+      corekit-rev: f9e6c40e1b03943141f2b6eea1f2fd459ff137a9
       plugin-id: shinki.emu.kid-engine
       targets: ${{ needs.plan.outputs.targets }}
       artifact-pattern: '*-shinki.emu.kid-engine-*'
