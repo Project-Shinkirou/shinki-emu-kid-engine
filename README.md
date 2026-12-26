@@ -1,7 +1,7 @@
 # Shinki KID Engine
 
 Experimental native core for ShinkiEMU, native ABI v4. The plugin
-ID is `shinki.emu.kid-engine`. The engine family is `kid-engine`.
+ID is `shinki.emu.kid-engine`. The shared library exposes `shinki.emu.kid-sc3` (kid-sc3, PC) and `shinki.emu.kid-bip` (kid-bip, PSP). The host selects the implementation before probing or opening a game.
 
 Open your own Never7 Windows installation or the extracted PSP game
 directory for Ever17 Premium (ULJM05437 1.01) or Never7 (ULJM05433

@@ -28,25 +28,51 @@ use std::{
     ptr,
 };
 
+// All pointers reference immutable tables resident for the module lifetime.
+struct Resident<T>(T);
+unsafe impl Sync for Resident<[abi::ImplementationV1; 2]> {}
+unsafe impl Sync for Resident<abi::MultiCoreV1> {}
+static DIRECTORY: Resident<abi::MultiCoreV1> = Resident(abi::MultiCoreV1 {
+    header: abi::MultiCoreV1::HEADER,
+    package_id: abi::Bytes::from_static(b"shinki.emu.kid-engine"),
+    entries: ENTRIES.0.as_ptr(),
+    count: ENTRIES.0.len(),
+    select_game: None,
+});
+static ENTRIES: Resident<[abi::ImplementationV1; 2]> = Resident([
+    abi::ImplementationV1 {
+        plugin_id: abi::Bytes::from_static(b"shinki.emu.kid-sc3"),
+        family_id: abi::Bytes::from_static(b"kid-sc3"),
+        api: &API,
+    },
+    abi::ImplementationV1 {
+        plugin_id: abi::Bytes::from_static(b"shinki.emu.kid-bip"),
+        family_id: abi::Bytes::from_static(b"kid-bip"),
+        api: &BIP_API,
+    },
+]);
 const FORMATS: &[abi::Bytes; 2] = &[
-    abi::Bytes::from_static(b"kid-engine.lnk"),
-    abi::Bytes::from_static(b"kid-engine.bip"),
+    abi::Bytes::from_static(b"kid-sc3.lnk"),
+    abi::Bytes::from_static(b"kid-bip.bip"),
 ];
-const PLUGIN_ID: abi::Bytes = abi::Bytes::from_static(b"shinki.emu.kid-engine");
 const PATH_LIMIT: usize = 32_768;
 const INPUT_LIMIT: usize = 256;
 
-static API: abi::CoreApi = abi::CoreApi {
-    header: abi::Header::of::<abi::CoreApi>(),
-    layout: abi::CORE_LAYOUT,
-    describe: Some(describe),
-    open: Some(open),
-    input: Some(input),
-    state: Some(state),
-    cancel: Some(cancel),
-    close: Some(close),
-    extension: Some(extension),
-};
+static API: abi::CoreApi = api::<false>();
+static BIP_API: abi::CoreApi = api::<true>();
+const fn api<const BIP: bool>() -> abi::CoreApi {
+    abi::CoreApi {
+        header: abi::Header::of::<abi::CoreApi>(),
+        layout: abi::CORE_LAYOUT,
+        describe: Some(describe::<BIP>),
+        open: Some(open::<BIP>),
+        input: Some(input),
+        state: Some(state),
+        cancel: Some(cancel),
+        close: Some(close),
+        extension: Some(extension::<BIP>),
+    }
+}
 
 /// Query entry for a statically linked host.
 ///
@@ -114,24 +140,29 @@ unsafe extern "C" fn initialize(
     })
 }
 
-unsafe extern "C" fn describe(output: *mut abi::Descriptor, error: *mut abi::Error) -> abi::Status {
+unsafe extern "C" fn describe<const BIP: bool>(
+    output: *mut abi::Descriptor,
+    error: *mut abi::Error,
+) -> abi::Status {
     boundary(error, || {
         if output.is_null() {
             return Err(invalid(abi::INVALID_ARGUMENT));
         }
         unsafe {
+            let entry = ENTRIES.0[BIP as usize];
+            let name = abi::Bytes::from_static(if BIP { b"KID BIP" } else { b"KID SC3" });
             output.write(abi::Descriptor {
                 header: abi::Header::of::<abi::Descriptor>(),
-                family_id: abi::Bytes::from_static(b"kid-engine"),
-                plugin_id: PLUGIN_ID,
+                family_id: entry.family_id,
+                plugin_id: entry.plugin_id,
                 version: abi::Bytes::from_static(env!("CARGO_PKG_VERSION").as_bytes()),
                 behavior: Some(abi::behaviors!(abi::CAP_CPU_SURFACE => 1)),
-                formats: FORMATS.as_ptr(),
-                format_count: 2,
+                formats: &FORMATS[BIP as usize],
+                format_count: 1,
                 configuration: ptr::null(),
                 configuration_count: 0,
-                display_name: abi::Bytes::from_static(b"Shinki KID Engine"),
-                family_name: abi::Bytes::from_static(b"KID"),
+                display_name: name,
+                family_name: name,
                 render: abi::RenderExtentSupport::default(),
             });
         }
@@ -139,11 +170,16 @@ unsafe extern "C" fn describe(output: *mut abi::Descriptor, error: *mut abi::Err
     })
 }
 
-fn load_game(path: &Path) -> Result<Game, Failure> {
+fn load_game<const BIP: bool>(path: &Path) -> Result<Game, Failure> {
     if path.as_os_str().is_empty() {
         return Err(invalid(abi::INVALID_ARGUMENT));
     }
-    match Game::load(path) {
+    let loaded = if BIP {
+        handheld::Player::load(path).map(|v| v.map(|g| Game::Handheld(Box::new(g))))
+    } else {
+        game::Game::load(path).map(|v| v.map(|g| Game::Pc(Box::new(g))))
+    };
+    match loaded {
         Ok(Some(game)) => Ok(game),
         Ok(None) => Err(Failure::new(abi::NO_MATCH, "", "")),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -161,7 +197,7 @@ thread_local! {
     static GAME_ID: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
-unsafe extern "C" fn probe(
+unsafe extern "C" fn probe<const BIP: bool>(
     path: abi::Bytes,
     output: *mut abi::ProbeResult,
     error: *mut abi::Error,
@@ -171,7 +207,7 @@ unsafe extern "C" fn probe(
             return Err(invalid(abi::INVALID_ARGUMENT));
         }
         let path = Path::new(unsafe { path.text(PATH_LIMIT) }.map_err(invalid)?);
-        let game = load_game(path)?;
+        let game = load_game::<BIP>(path)?;
         // The host copies this borrowed ID before calling the module again.
         let game_id = GAME_ID.with(|storage| {
             let mut id = storage.borrow_mut();
@@ -181,7 +217,7 @@ unsafe extern "C" fn probe(
         unsafe {
             output.write(abi::ProbeResult {
                 game_id,
-                format: FORMATS[usize::from(matches!(game, Game::Handheld(_)))],
+                format: FORMATS[BIP as usize],
                 confidence_permyriad: 10_000,
                 reserved: 0,
             });
@@ -190,7 +226,7 @@ unsafe extern "C" fn probe(
     })
 }
 
-unsafe extern "C" fn open(
+unsafe extern "C" fn open<const BIP: bool>(
     request: *const abi::OpenRequest,
     output: *mut abi::OpenResult,
     error: *mut abi::Error,
@@ -214,7 +250,7 @@ unsafe extern "C" fn open(
         let path = Path::new(unsafe { request.game_path.text(PATH_LIMIT) }.map_err(invalid)?);
         let mut services = Session::services(request.session_epoch, request.host.cancellation);
         session::check_cancelled(&services)?;
-        let mut game = load_game(path)?;
+        let mut game = load_game::<BIP>(path)?;
         // Session::stop joins the game worker. Dropping its mixer joins the
         // audio worker before the host releases the request service context.
         let sink = unsafe { shinki_emu_sdk::host_audio::HostAudioSink::from_request(request) }
@@ -444,23 +480,39 @@ unsafe extern "C" fn close(handle: abi::Session, error: *mut abi::Error) -> abi:
     })
 }
 
-unsafe extern "C" fn extension(
+unsafe extern "C" fn extension<const BIP: bool>(
     name: abi::Bytes,
     version: u32,
     output: *mut *const c_void,
 ) -> abi::Status {
-    unsafe { abi::extensions_v1(resolve_v1, name, version, output) }
+    unsafe { abi::extensions_v1(resolve_v1::<BIP>, name, version, output) }
 }
 
-unsafe extern "C" fn resolve_v1(
+unsafe extern "C" fn resolve_v1<const BIP: bool>(
     name: abi::Bytes,
     version: u32,
     output: *mut *const c_void,
 ) -> abi::Status {
-    const STANDARD: abi::StandardExtensions =
-        abi::standard_extensions!(Some(initialize), Some(probe), Some(control), Some(frame));
+    if version == 1 && unsafe { name.as_slice(128) } == Ok(abi::MULTI_CORE_EXTENSION) {
+        unsafe { output.write(ptr::from_ref(&DIRECTORY.0).cast()) };
+        return abi::OK;
+    }
+    const STANDARD: [abi::StandardExtensions; 2] = [
+        abi::standard_extensions!(
+            Some(initialize),
+            Some(probe::<false>),
+            Some(control),
+            Some(frame)
+        ),
+        abi::standard_extensions!(
+            Some(initialize),
+            Some(probe::<true>),
+            Some(control),
+            Some(frame)
+        ),
+    ];
     if let Some(table) =
-        STANDARD.resolve(unsafe { name.as_slice(128) }.unwrap_or_default(), version)
+        STANDARD[BIP as usize].resolve(unsafe { name.as_slice(128) }.unwrap_or_default(), version)
     {
         unsafe { output.write(table) };
         return abi::OK;
@@ -481,12 +533,36 @@ unsafe extern "C" fn resolve_v1(
 }
 
 #[test]
+fn logical_implementations() {
+    unsafe {
+        let entries = DIRECTORY.0.implementations().unwrap();
+        assert_eq!(entries.len(), 2);
+        assert!(DIRECTORY.0.select_game.is_none());
+        for (entry, family) in entries.iter().zip(["kid-sc3", "kid-bip"]) {
+            let mut out = std::mem::MaybeUninit::uninit();
+            assert_eq!(
+                ((*entry.api).describe.unwrap())(out.as_mut_ptr(), ptr::null_mut()),
+                abi::OK
+            );
+            let d = out.assume_init();
+            assert_eq!(d.family_id.text(128).unwrap(), family);
+            assert_eq!(
+                d.plugin_id.text(128).unwrap(),
+                entry.plugin_id.text(128).unwrap()
+            );
+            assert_eq!(d.format_count, 1);
+            assert!((*d.formats).text(128).unwrap().starts_with(family));
+        }
+    }
+}
+
+#[test]
 fn manager_pcm_contract() {
     let mut table = ptr::null();
     let name = abi::Bytes::new(abi::AUDIO_OUTPUT_EXTENSION);
     unsafe {
         assert_eq!(
-            extension(name, abi::AUDIO_OUTPUT_VERSION, &mut table),
+            extension::<false>(name, abi::AUDIO_OUTPUT_VERSION, &mut table),
             abi::OK
         );
         assert_eq!(table, ptr::from_ref(&abi::AUDIO_OUTPUT_MARKER).cast());
@@ -501,7 +577,10 @@ fn named_cpu_surface_contract() {
     unsafe {
         assert_eq!(kid_query(4, &mut api), abi::OK);
         assert_eq!(api, &raw const API);
-        assert_eq!(describe(out.as_mut_ptr(), ptr::null_mut()), abi::OK);
+        assert_eq!(
+            describe::<false>(out.as_mut_ptr(), ptr::null_mut()),
+            abi::OK
+        );
         let query = out.assume_init().behavior.unwrap();
         let cpu = abi::Bytes::new(abi::CAP_CPU_SURFACE);
         assert_eq!(query(cpu, 1), abi::OK);
@@ -518,7 +597,7 @@ fn pause_extension_is_versioned_and_rejects_invalid_flags() {
     let mut table = ptr::null();
     let name = abi::Bytes::new(abi::SESSION_PAUSE_EXTENSION);
     unsafe {
-        assert_eq!(extension(name, 1, &mut table), abi::OK);
+        assert_eq!(extension::<false>(name, 1, &mut table), abi::OK);
         let pause = &*table.cast::<abi::SessionPauseV1>();
         assert_eq!(pause.header.version, 1);
         let mut error = abi::Error::default();
@@ -526,11 +605,14 @@ fn pause_extension_is_versioned_and_rejects_invalid_flags() {
             pause.set_paused.unwrap()(ptr::null_mut(), 2, &mut error),
             abi::INVALID_ARGUMENT
         );
-        assert_eq!(extension(name, 2, &mut table), abi::INCOMPATIBLE);
+        assert_eq!(extension::<false>(name, 2, &mut table), abi::INCOMPATIBLE);
         assert!(table.is_null());
-        assert_eq!(extension(name, 0, &mut table), abi::INVALID_ARGUMENT);
         assert_eq!(
-            extension(abi::Bytes::new(b"unknown"), 1, &mut table),
+            extension::<false>(name, 0, &mut table),
+            abi::INVALID_ARGUMENT
+        );
+        assert_eq!(
+            extension::<false>(abi::Bytes::new(b"unknown"), 1, &mut table),
             abi::UNSUPPORTED
         );
         assert!(table.is_null());
@@ -557,20 +639,6 @@ enum Game {
     Handheld(Box<handheld::Player>),
 }
 impl Game {
-    fn load(path: &Path) -> io::Result<Option<Game>> {
-        if path.join("script.dat").is_file()
-            || (path.is_file()
-                && path
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
-                && path
-                    .parent()
-                    .is_some_and(|dir| dir.join("script.dat").is_file()))
-        {
-            return Ok(game::Game::load(path)?.map(|g| Game::Pc(Box::new(g))));
-        }
-        Ok(handheld::Player::load(path)?.map(|g| Game::Handheld(Box::new(g))))
-    }
     fn pause(&mut self, v: bool) {
         match self {
             Self::Pc(g) => g.pause(v),
