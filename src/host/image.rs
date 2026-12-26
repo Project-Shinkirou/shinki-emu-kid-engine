@@ -11,6 +11,12 @@ impl Image {
         Self::decode_surface(bytes).map(|(image, _)| image)
     }
     pub(super) fn decode_surface(bytes: &[u8]) -> io::Result<(Self, Option<u8>)> {
+        if crate::identify(bytes) == crate::Payload::Cps {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "unrecognized CPS image container",
+            ));
+        }
         if crate::identify(bytes) == crate::Payload::Prt {
             let raw = crate::texture::prt(bytes)?;
             let reserved = (bytes[16..18] == [0, 0]).then_some(0);
@@ -25,6 +31,54 @@ impl Image {
         }
         #[cfg(not(windows))]
         {
+            if crate::identify(bytes) == crate::Payload::JpegXr {
+                use jxr::{
+                    AlphaMode, ChannelLayout, ColorFormat, DecodeRequest, DecodedSamples, JxrView,
+                    PixelFormat,
+                };
+                let view = JxrView::parse(bytes).map_err(io::Error::other)?;
+                let info = view.info();
+                let w = info.width as usize;
+                let h = info.height as usize;
+                let pixels = w.checked_mul(h).ok_or_else(crate::invalid)?;
+                if pixels == 0 || pixels > 32 * 1024 * 1024 {
+                    return Err(crate::invalid());
+                }
+                let alpha = info.alpha_mode != AlphaMode::None;
+                let gray = info.primary.color_format == ColorFormat::Luma;
+                let (layout, channels) = match (gray, alpha) {
+                    (true, false) => (ChannelLayout::Luma, 1),
+                    (true, true) => (ChannelLayout::LumaAlpha, 2),
+                    (false, false) => (ChannelLayout::Rgb, 3),
+                    (false, true) => (ChannelLayout::Rgba, 4),
+                };
+                let request = DecodeRequest::new(PixelFormat::U8(layout));
+                let image = view.decoder().decode(&request).map_err(io::Error::other)?;
+                let DecodedSamples::U8(samples) = image.samples else {
+                    return Err(crate::invalid());
+                };
+                if samples.len() != pixels * channels {
+                    return Err(crate::invalid());
+                }
+                let mut rgba = Vec::with_capacity(pixels * 4);
+                for pixel in samples.chunks_exact(channels) {
+                    let mut rgb = if gray {
+                        [pixel[0]; 3]
+                    } else {
+                        [pixel[0], pixel[1], pixel[2]]
+                    };
+                    let a = if alpha { pixel[channels - 1] } else { 255 };
+                    if info.premultiplied_alpha && a != 0 {
+                        for c in &mut rgb {
+                            *c = ((u32::from(*c) * 255 + u32::from(a) / 2) / u32::from(a)).min(255)
+                                as u8;
+                        }
+                    }
+                    rgba.extend_from_slice(&rgb);
+                    rgba.push(a);
+                }
+                return Ok((Self { w, h, rgba }, (channels == 3).then_some(0)));
+            }
             let reader = image::ImageReader::new(io::Cursor::new(bytes)).with_guessed_format()?;
             let (w, h) = reader.into_dimensions().map_err(io::Error::other)?;
             if w == 0 || h == 0 || u64::from(w) * u64::from(h) > 32 * 1024 * 1024 {
@@ -92,16 +146,7 @@ impl Image {
             }
         }
         #[cfg(windows)]
-        wic(bytes).map_err(|e| {
-            if crate::identify(bytes) == crate::Payload::Cps {
-                io::Error::new(
-                    io::ErrorKind::Unsupported,
-                    "unrecognized CPS image container",
-                )
-            } else {
-                io::Error::other(e)
-            }
-        })
+        wic(bytes).map_err(io::Error::other)
     }
     /// 1DD58 / 1DD88 allocate an indexed 8-bit surface for the PC matte.
     /// Retain raw coverage even if the PRT palette maps indices to colors.

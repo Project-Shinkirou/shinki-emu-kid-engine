@@ -37,8 +37,32 @@ static DIRECTORY: Resident<abi::MultiCoreV1> = Resident(abi::MultiCoreV1 {
     package_id: abi::Bytes::from_static(b"shinki.emu.kid-engine"),
     entries: ENTRIES.0.as_ptr(),
     count: ENTRIES.0.len(),
+    #[cfg(not(target_os = "emscripten"))]
     select_game: None,
+    #[cfg(target_os = "emscripten")]
+    select_game: Some(select_web_game),
 });
+#[cfg(target_os = "emscripten")]
+unsafe extern "C" fn select_web_game(
+    path: abi::Bytes,
+    output: *mut *const abi::CoreApi,
+    error: *mut abi::Error,
+) -> abi::Status {
+    boundary(error, || {
+        if output.is_null() || !output.is_aligned() {
+            return Err(invalid(abi::INVALID_ARGUMENT));
+        }
+        unsafe { output.write(ptr::null()) };
+        let root = Path::new(unsafe { path.text(PATH_LIMIT) }.map_err(invalid)?);
+        let psp = ["", "USRDIR", "PSP_GAME/USRDIR"].iter().any(|dir| {
+            let base = root.join(dir);
+            base.join("file.dir").is_file() && base.join("mac.afs").is_file()
+        });
+        // The selected implementation still validates the archive and game on open.
+        unsafe { output.write(if psp { &BIP_API } else { &API }) };
+        Ok(())
+    })
+}
 static ENTRIES: Resident<[abi::ImplementationV1; 2]> = Resident([
     abi::ImplementationV1 {
         plugin_id: abi::Bytes::from_static(b"shinki.emu.kid-sc3"),

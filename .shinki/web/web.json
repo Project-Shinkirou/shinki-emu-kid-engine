@@ -1,0 +1,30 @@
+{
+  "plugin_id": "shinki.emu.kid-engine",
+  "display_name": "Shinki KID Engine",
+  "version": "0.1.1",
+  "license": "GPL-3.0-only",
+  "licenses": [
+    "LICENSE-APACHE",
+    "LICENSE-GPL-3.0",
+    "LICENSE-MIT",
+    "Resources/OFL-NotoSansJP.txt",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "abi_layout": "53484b4900040002",
+  "target": "wasm32-unknown-emscripten",
+  "requiresSharedMemory": true,
+  "crate": "bindings",
+  "userFiles": [
+    "kid-engine/"
+  ],
+  "implementations": [
+    {
+      "family_id": "kid-sc3",
+      "plugin_id": "shinki.emu.kid-sc3"
+    },
+    {
+      "family_id": "kid-bip",
+      "plugin_id": "shinki.emu.kid-bip"
+    }
+  ]
+}

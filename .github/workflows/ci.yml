@@ -12,6 +12,10 @@ on:
         description: Exact release-candidate SemVer (no v prefix)
         required: true
         type: string
+      browser:
+        description: Build the Web candidate instead of the representative native target
+        type: boolean
+        default: false
       upload_reviewed_artifact:
         description: Upload the CI artifact in a public repository after license review
         type: boolean
@@ -74,6 +78,8 @@ jobs:
 
       - name: Select build and publication targets
         id: platforms
+        env:
+          WEB_CANDIDATE: ${{ inputs.browser }}
         shell: python
         run: |
           import json, os
@@ -86,9 +92,13 @@ jobs:
               ("aarch64-apple-darwin", "macos-15", "standalone"),
               ("x86_64-apple-darwin", "macos-15-intel", "standalone"),
               ("aarch64-apple-ios", "macos-15", "signed-input"),
+              ("wasm32-unknown-emscripten", "ubuntu-24.04", "standalone"),
           ]
           if os.environ["GITHUB_REF_TYPE"] != "tag" or os.environ["GITHUB_EVENT_NAME"] != "push":
-              rows = rows[:1]
+              if os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch" and os.environ.get("WEB_CANDIDATE") == "true":
+                  rows = [row for row in rows if row[0] == "wasm32-unknown-emscripten"]
+              else:
+                  rows = rows[:1]
           builds = [dict(target=t, runner=r, mode=m) for t, r, m in rows]
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
               print("matrix=" + json.dumps(dict(include=builds)), file=out)
@@ -99,9 +109,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
-    uses: Project-Shinkirou/ShinkiEMU-CoreKit/.github/workflows/core-ci.yml@f107fa1ccccabf008d3663fa5fe34641a5dbbbd8
+    uses: Project-Shinkirou/ShinkiEMU-CoreKit/.github/workflows/core-ci.yml@c70dec523a5d769e9bd8216d9fbd18daa4bf90e4
     with:
-      corekit-rev: f107fa1ccccabf008d3663fa5fe34641a5dbbbd8
+      corekit-rev: c70dec523a5d769e9bd8216d9fbd18daa4bf90e4
       platform-setup: true
       runner: ${{ matrix.runner }}
       target: ${{ matrix.target }}
@@ -121,9 +131,9 @@ jobs:
     permissions:
       contents: write
       actions: read
-    uses: Project-Shinkirou/ShinkiEMU-CoreKit/.github/workflows/core-publish.yml@f107fa1ccccabf008d3663fa5fe34641a5dbbbd8
+    uses: Project-Shinkirou/ShinkiEMU-CoreKit/.github/workflows/core-publish.yml@c70dec523a5d769e9bd8216d9fbd18daa4bf90e4
     with:
-      corekit-rev: f107fa1ccccabf008d3663fa5fe34641a5dbbbd8
+      corekit-rev: c70dec523a5d769e9bd8216d9fbd18daa4bf90e4
       plugin-id: shinki.emu.kid-engine
       targets: ${{ needs.plan.outputs.targets }}
       artifact-pattern: '*-shinki.emu.kid-engine-*'

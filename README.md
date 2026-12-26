@@ -19,7 +19,7 @@ and iOS and OpenHarmony arm64. The latter two produce signed-host inputs
 for Manager assembly. Building a target does not establish game compatibility.
 Windows retains WIC, GDI and Media Foundation. Other native targets use
 the game font or Noto Sans JP, and portable image and audio decoders.
-JPEG XR and Windows-only codecs are unavailable there. Movies using
+The portable path also decodes 8-bit JPEG XR with alpha. Unsupported CPS images retain the existing missing-image behavior. Movies using
 an external FFmpeg executable are intended for desktop hosts.
 
 Build with cargo build --locked --release --lib. Run cargo test --locked.
