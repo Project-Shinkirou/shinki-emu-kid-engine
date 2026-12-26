@@ -167,6 +167,7 @@ impl StoryPoint {
     }
 }
 pub(super) struct Game {
+    pub(super) gpu_layers: Option<super::gpu::Layers>,
     missing: super::Missing,
     controls: Controls,
     preferences: preferences::Preferences,
@@ -311,6 +312,7 @@ impl Game {
         font.simsun = typography.simsun;
         font.japanese = encoding == encoding_rs::SHIFT_JIS;
         let mut game = Self {
+            gpu_layers: None,
             date_format: companion::find(&source, |data, _| {
                 calendar::DateFormat::find(data, encoding)
             }),
@@ -1352,10 +1354,11 @@ impl Game {
         task: i32,
         pixels: &mut [u8],
         old: Option<&transition::ResidentScene>,
+        gpu: Option<&mut super::gpu::Layers>,
     ) {
         let (background, origin, color) = match old {
-            Some(scene) => (scene.image.as_deref(), scene.origin, scene.fill),
-            None => (self.background.as_deref(), self.origin, self.fill),
+            Some(scene) => (scene.image.as_ref(), scene.origin, scene.fill),
+            None => (self.background.as_ref(), self.origin, self.fill),
         };
         let coord = |key, default| {
             self.state
@@ -1370,6 +1373,20 @@ impl Game {
                 self.state.task_value(task, key).unwrap_or_default()
             }
         };
+        if let Some(plan) = gpu {
+            if let Some(image) = background {
+                // Exclude classic masks, color key, weighted blends and extended effects.
+                if reg(0) as u32 & 0x1ff000 == 0 && !self.surfaces.mode.low_color() {
+                    plan.push(image, pos, 255, false);
+                } else {
+                    plan.seal(pixels);
+                }
+            } else if task == 0 {
+                plan.clear([color; 3]);
+            } else {
+                plan.seal(pixels);
+            }
+        }
         if background.is_none() && task == 0 {
             for p in pixels.as_chunks_mut::<4>().0 {
                 *p = [color, color, color, 255];
@@ -1377,7 +1394,7 @@ impl Game {
             return;
         }
         let fill;
-        let image = if let Some(image) = background {
+        let image: &Image = if let Some(image) = background {
             image
         } else {
             fill = Image {
@@ -1649,6 +1666,9 @@ impl Game {
         }
         let mut pixels = self.empty_frame();
         self.font.japanese = self.encoding == encoding_rs::SHIFT_JIS;
+        if self.transition.owns_frame() || movie_frame.is_some() {
+            self.gpu_layers = None;
+        }
         self.draw_layers(&mut pixels, true)?;
         self.transition.composite(&mut pixels);
         if let Some(clock) = &self.clock_text {

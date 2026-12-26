@@ -107,9 +107,9 @@ pub(super) struct Title {
     sheet: Image,
     layout: Layout,
     prompt: Image,
-    copyright: Image,
-    logo: Image,
-    background: Option<Image>,
+    copyright: std::sync::Arc<Image>,
+    logo: std::sync::Arc<Image>,
+    background: Option<std::sync::Arc<Image>>,
     pub(super) music_started: bool,
     page: Option<usize>,
     cursor: usize,
@@ -138,8 +138,8 @@ impl Title {
             layout,
             sheet,
             prompt: image(1)?,
-            copyright: image(2)?,
-            logo: image(3)?,
+            copyright: image(2)?.into(),
+            logo: image(3)?.into(),
             background: None,
             music_started: false,
             page: None,
@@ -252,14 +252,31 @@ impl Title {
         }
         None
     }
-    fn draw(&mut self, unlocked: bool, display_frame: u32) -> io::Result<Vec<u8>> {
+    fn draw(
+        &mut self,
+        unlocked: bool,
+        display_frame: u32,
+        gpu: Option<&mut crate::host::gpu::Layers>,
+    ) -> io::Result<Vec<u8>> {
         let mut frame = vec![0; 480 * 272 * 4];
-        self.background
-            .as_ref()
-            .ok_or_else(invalid)?
-            .draw(&mut frame, 480, 0, 0);
+        let background = self.background.as_ref().ok_or_else(invalid)?;
+        background.draw(&mut frame, 480, 0, 0);
         self.logo.draw(&mut frame, 480, 80, 0);
         self.copyright.draw(&mut frame, 480, 0, 248);
+        if let Some(plan) = gpu
+            && !matches!(
+                self.transition,
+                Transition::Leaving(_, _)
+                    | Transition::Returning(_)
+                    | Transition::FadeOut(_)
+                    | Transition::FadeIn(_)
+            )
+        {
+            plan.push(background, (0, 0), 255, true);
+            plan.push(&self.logo, (80, 0), 255, true);
+            plan.push(&self.copyright, (0, 248), 255, true);
+            plan.seal(&frame);
+        }
         if let Some(page) = self.page {
             let closing = matches!(self.transition, Transition::Closing(_))
                 || (matches!(self.transition,Transition::Leaving(item,_) if item!=3) && page != 2);
@@ -456,7 +473,7 @@ impl Player {
                     .title
                     .as_mut()
                     .ok_or_else(invalid)?
-                    .draw(unlocked, self.display_frame)
+                    .draw(unlocked, self.display_frame, self.gpu_layers.as_mut())
                     .map(Some);
             }
             let mut pixels = [0, 0, 0, 255].repeat(480 * 272);
@@ -470,7 +487,11 @@ impl Player {
             if !matches!(asset >> 12, 1 | 2) {
                 return Err(invalid());
             }
-            title.background = Some(super::GraphicsState::fetch(&mut self.graphics, asset)?.0);
+            title.background = Some(
+                super::GraphicsState::fetch(&mut self.graphics, asset)?
+                    .0
+                    .into(),
+            );
         }
         match title.input(cmd, unlocked, resume) {
             Some(0) => {
@@ -544,12 +565,11 @@ impl Player {
             Some(id) => self.missing.record("title menu action", id as u16, None),
             None => {}
         }
-        Ok(Some(
-            self.title
-                .as_mut()
-                .ok_or_else(invalid)?
-                .draw(unlocked, self.display_frame)?,
-        ))
+        Ok(Some(self.title.as_mut().ok_or_else(invalid)?.draw(
+            unlocked,
+            self.display_frame,
+            self.gpu_layers.as_mut(),
+        )?))
     }
     pub(super) fn return_to_title(&mut self) -> io::Result<bool> {
         if !self.has_title {

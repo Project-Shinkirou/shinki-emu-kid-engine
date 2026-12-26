@@ -5,6 +5,7 @@
 
 mod effects;
 mod game;
+mod gpu;
 mod session;
 mod surfaces;
 
@@ -164,6 +165,24 @@ unsafe extern "C" fn initialize(
     })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+const RENDER: abi::RenderExtentSupport = abi::RenderExtentSupport {
+    min: abi::Extent {
+        width: 320,
+        height: 180,
+    },
+    max: abi::Extent {
+        width: 4096,
+        height: 4096,
+    },
+    default: abi::Extent {
+        width: 0,
+        height: 0,
+    },
+    flags: abi::RENDER_PRESERVE_ASPECT,
+    reserved: 0,
+};
+
 unsafe extern "C" fn describe<const BIP: bool>(
     output: *mut abi::Descriptor,
     error: *mut abi::Error,
@@ -180,14 +199,25 @@ unsafe extern "C" fn describe<const BIP: bool>(
                 family_id: entry.family_id,
                 plugin_id: entry.plugin_id,
                 version: abi::Bytes::from_static(env!("CARGO_PKG_VERSION").as_bytes()),
+                #[cfg(target_arch = "wasm32")]
                 behavior: Some(abi::behaviors!(abi::CAP_CPU_SURFACE => 1)),
+                #[cfg(not(target_arch = "wasm32"))]
+                behavior: Some(abi::behaviors!(
+                    abi::CAP_CPU_SURFACE => 1,
+                    abi::CAP_RENDER_EXTENT => 1,
+                    abi::GPU_SCENE_SERVICE => 1,
+                    abi::ASSET_UPSCALE_SERVICE => 1,
+                )),
                 formats: &FORMATS[BIP as usize],
                 format_count: 1,
                 configuration: ptr::null(),
                 configuration_count: 0,
                 display_name: name,
                 family_name: name,
+                #[cfg(target_arch = "wasm32")]
                 render: abi::RenderExtentSupport::default(),
+                #[cfg(not(target_arch = "wasm32"))]
+                render: RENDER,
             });
         }
         Ok(())
@@ -267,11 +297,19 @@ unsafe extern "C" fn open<const BIP: bool>(
             || request.host.cancellation.is_cancelled.is_none()
             || request.session_epoch == 0
             || request.configuration_count != 0
-            || request.render_extent != abi::Extent::default()
+            || (cfg!(target_arch = "wasm32") && request.render_extent != abi::Extent::default())
         {
             return Err(invalid(abi::INVALID_ARGUMENT));
         }
         let path = Path::new(unsafe { request.game_path.text(PATH_LIMIT) }.map_err(invalid)?);
+        #[cfg(not(target_arch = "wasm32"))]
+        let presentation = {
+            RENDER
+                .validate_request(true, request.render_extent)
+                .map_err(invalid)?;
+            let host = unsafe { gpu::Host::from_request(request) }.map_err(invalid)?;
+            (host, request.render_extent)
+        };
         let mut services = Session::services(request.session_epoch, request.host.cancellation);
         session::check_cancelled(&services)?;
         let mut game = load_game::<BIP>(path)?;
@@ -319,7 +357,13 @@ unsafe extern "C" fn open<const BIP: bool>(
         }
         session::check_cancelled(&services)?;
         let surface = game.surface();
-        let session = Session::start(services, game, surface)?;
+        let (session, surface) = Session::start(
+            services,
+            game,
+            surface,
+            #[cfg(not(target_arch = "wasm32"))]
+            presentation,
+        )?;
         if let Err(cause) = session.check_cancelled() {
             session.stop()?;
             return Err(cause);
@@ -351,6 +395,19 @@ unsafe extern "C" fn input(
         let session = unsafe { session_ref(handle) }?;
         let events = unsafe { abi::borrowed_array(events, count, INPUT_LIMIT) }.map_err(invalid)?;
         for event in events {
+            let pointer = matches!(
+                event.kind,
+                abi::INPUT_POINTER_BUTTON | abi::INPUT_POINTER_MOVE
+            );
+            let point = if pointer {
+                session.point(event.x, event.y)
+            } else {
+                None
+            };
+            if pointer && event.pressed == 1 && point.is_none() {
+                continue;
+            }
+            let (x, y) = point.unwrap_or((2000, 2000));
             if session.pc {
                 let scan = match event.kind {
                     abi::INPUT_KEY if event.repeat == 0 => {
@@ -377,15 +434,15 @@ unsafe extern "C" fn input(
                     session.enqueue(Command::PcButton(
                         code,
                         code != 0 && event.pressed == 1,
-                        event.x.floor() as i32,
-                        event.y.floor() as i32,
+                        x,
+                        y,
                     ))?;
                     continue;
                 }
             }
             let key = match event.kind {
                 abi::INPUT_POINTER_MOVE if event.x.is_finite() && event.y.is_finite() => {
-                    session.motion(event.x.floor() as i32, event.y.floor() as i32);
+                    session.motion(x, y);
                     None
                 }
                 abi::INPUT_POINTER_CANCEL => {
@@ -393,9 +450,9 @@ unsafe extern "C" fn input(
                     None
                 }
                 abi::INPUT_POINTER_BUTTON if event.pressed == 1 => match event.button {
-                    abi::BUTTON_PRIMARY if event.x.is_finite() && event.y.is_finite() => Some(
-                        Command::Click(event.x.floor() as i32, event.y.floor() as i32),
-                    ),
+                    abi::BUTTON_PRIMARY if event.x.is_finite() && event.y.is_finite() => {
+                        Some(Command::Click(x, y))
+                    }
                     abi::BUTTON_SECONDARY => Some(Command::Cancel),
                     abi::BUTTON_MIDDLE => Some(Command::Page(-1)),
                     _ => None,
@@ -594,6 +651,27 @@ fn manager_pcm_contract() {
 }
 
 #[test]
+fn both_implementations_negotiate_hosted_layers_on_native_targets() {
+    for describe in [describe::<false>, describe::<true>] {
+        let mut desc = std::mem::MaybeUninit::uninit();
+        // SAFETY: these descriptors and their behavior queries belong to this module.
+        unsafe {
+            assert_eq!(describe(desc.as_mut_ptr(), ptr::null_mut()), abi::OK);
+            let d = desc.assume_init();
+            d.validate().unwrap();
+            assert!(d.supports(abi::CAP_CPU_SURFACE, 1).unwrap());
+            for cap in [
+                abi::GPU_SCENE_SERVICE,
+                abi::CAP_RENDER_EXTENT,
+                abi::ASSET_UPSCALE_SERVICE,
+            ] {
+                assert_eq!(d.supports(cap, 1).unwrap(), !cfg!(target_arch = "wasm32"));
+            }
+        }
+    }
+}
+
+#[test]
 fn named_cpu_surface_contract() {
     assert_eq!(API.layout, 0x53484b4900040002);
     let mut api = ptr::null();
@@ -757,6 +835,13 @@ impl Game {
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn layers(&mut self) -> &mut Option<gpu::Layers> {
+        match self {
+            Self::Pc(g) => &mut g.gpu_layers,
+            Self::Handheld(g) => &mut g.gpu_layers,
+        }
     }
     fn surface(&self) -> abi::SurfaceInfo {
         let size = match self {

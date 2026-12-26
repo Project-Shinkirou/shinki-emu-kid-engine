@@ -104,6 +104,11 @@ impl Fade {
             .collect();
         Ok(())
     }
+    pub(super) fn owns_frame(&self) -> bool {
+        // Holds can outlive the final animation tick. Covered black pixels
+        // cannot be recovered from a difference against a black background.
+        self.left != 0 || self.to != 0 || self.level() != 0 || !self.previous.is_empty()
+    }
     fn level(&self) -> u8 {
         if self.total == 0 {
             return self.to;

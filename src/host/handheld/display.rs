@@ -137,6 +137,13 @@ pub(super) fn blind(x: usize, level: usize, from_right: bool) -> bool {
 
 impl Player {
     pub(super) fn compose_scene(&self) -> Vec<u8> {
+        self.compose_layers(None)
+    }
+
+    pub(super) fn compose_layers(&self, mut gpu: Option<&mut crate::host::gpu::Layers>) -> Vec<u8> {
+        if let Some(plan) = gpu.as_mut() {
+            plan.clear(self.clear_color);
+        }
         let mut pixels = vec![0; 480 * 272 * 4];
         for p in pixels.as_chunks_mut::<4>().0 {
             p[..3].copy_from_slice(&self.clear_color);
@@ -149,7 +156,11 @@ impl Player {
             &mut pixels,
             (dx, dy - self.positions[0]),
             self.tracks.desaturate(),
+            gpu.as_deref_mut(),
         );
+        if let Some(plan) = gpu {
+            plan.seal(&pixels);
+        }
         pixels
     }
 

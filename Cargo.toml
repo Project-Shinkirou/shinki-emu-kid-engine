@@ -35,5 +35,11 @@ kira = { version = "=0.12.5", default-features = false }
 
 tempfile = "3"
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+shinki-emu-sdk = { git = "https://github.com/Project-Shinkirou/ShinkiEMU-CoreKit", rev = "d6606c3ba475ada1dc6947c883eb70a29b8c57e4", default-features = false, features = ["gpu-render", "image"] }
+roukaku-byte-source = { git = "https://github.com/Project-Shinkirou/RoukakuEngine", rev = "ff990a944414a4a518163dea42ac31315f1ade55" }
+roukaku-media-core = { git = "https://github.com/Project-Shinkirou/RoukakuEngine", rev = "ff990a944414a4a518163dea42ac31315f1ade55" }
+roukaku-platform = { git = "https://github.com/Project-Shinkirou/RoukakuEngine", rev = "ff990a944414a4a518163dea42ac31315f1ade55" }
+
 [build-dependencies]
 shinki-emu-build = { git = "https://github.com/Project-Shinkirou/ShinkiEMU-CoreKit", rev = "d6606c3ba475ada1dc6947c883eb70a29b8c57e4" }

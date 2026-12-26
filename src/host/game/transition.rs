@@ -398,6 +398,9 @@ impl Transition {
             self.previous = Vec::new();
         }
     }
+    pub(super) fn owns_frame(&self) -> bool {
+        self.running
+    }
     pub(super) fn drawing_actors(&self) -> bool {
         self.running && self.actors.is_some()
     }

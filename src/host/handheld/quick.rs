@@ -749,7 +749,7 @@ impl Player {
             && record.0[0x1ec..0x24c]
                 .chunks_exact(32)
                 .any(|row| row[0] == 11);
-        Layer::compose(&layers, &mut full, (0, 0), memory);
+        Layer::compose(&layers, &mut full, (0, 0), memory, None);
         let mut rgba = Vec::with_capacity(120 * 68 * 4);
         for row in full.as_chunks::<1920>().0.iter().skip(2).step_by(4) {
             for pixel in row.as_chunks::<4>().0.iter().skip(2).step_by(4) {

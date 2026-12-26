@@ -228,7 +228,13 @@ impl Layer {
             self.view.opacity == 255 && (i32::from(self.tint[3]) * self.effect_alpha >> 7) == 128
         }
     }
-    fn compose(layers: &BTreeMap<u8, Self>, pixels: &mut [u8], (dx, dy): (i32, i32), memory: bool) {
+    fn compose(
+        layers: &BTreeMap<u8, Self>,
+        pixels: &mut [u8],
+        (dx, dy): (i32, i32),
+        memory: bool,
+        mut gpu: Option<&mut super::gpu::Layers>,
+    ) {
         let mut layers: Vec<_> = layers.iter().collect();
         layers.sort_by_key(|(_, layer)| layer.priority);
         for (&slot, layer) in layers {
@@ -271,6 +277,9 @@ impl Layer {
                 };
                 let rect = layer.transform.rect();
                 if rect == [0, 0, image.w as i32 * 16, image.h as i32 * 16] {
+                    if let Some(plan) = gpu.as_mut() {
+                        plan.push(image, (x + dx, y + dy), opacity, true);
+                    }
                     image.region(
                         pixels,
                         480,
@@ -279,6 +288,9 @@ impl Layer {
                         opacity,
                     );
                 } else {
+                    if let Some(plan) = gpu.as_mut() {
+                        plan.seal(pixels);
+                    }
                     image.viewport(pixels, 480, (x + dx, y + dy), rect, opacity)
                 }
             }
@@ -467,6 +479,7 @@ mod slots;
 mod tips;
 mod title;
 pub(super) struct Player {
+    pub(super) gpu_layers: Option<super::gpu::Layers>,
     title: Option<title::Title>,
     has_title: bool,
     panel: panel::Panel,
@@ -608,6 +621,7 @@ impl Player {
         });
         tracks.install(n7, |i| screens::picture(&game, i).ok());
         Ok(Some(Self {
+            gpu_layers: None,
             panel: Default::default(),
             slots: Default::default(),
             settings: Default::default(),
@@ -2020,7 +2034,15 @@ impl Player {
         if !self.tracing() && self.quick.selected.is_none() {
             self.advance_characters();
         }
-        let mut pixels = self.compose_scene();
+        let mut layers = self.gpu_layers.take().filter(|_| {
+            self.graphics_state.transition.is_none()
+                && !self.fade.owns_frame()
+                && !self.tracks.has_postprocess()
+                && !self.tracing()
+                && self.quick.selected.is_none()
+        });
+        let mut pixels = self.compose_layers(layers.as_mut());
+        self.gpu_layers = layers;
         if let Some(effect) = &self.graphics_state.transition {
             effect.draw(&mut pixels);
         }

@@ -318,6 +318,9 @@ impl Tracks {
         self.advance_particles(&mut 0);
         self.compose_at(pixels, 0)
     }
+    pub(super) fn has_postprocess(&self) -> bool {
+        !self.0.is_empty() || self.3.is_some()
+    }
     pub fn animating(&self) -> bool {
         self.3.is_some()
             || self.0.values().any(|e| {

@@ -110,6 +110,8 @@ impl Shared {
 
 pub(super) struct Session {
     pub(super) pc: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    canvas: Option<shinki_emu_sdk::StageCanvas>,
     shared: Arc<Shared>,
     commands: SyncSender<Command>,
     worker: JoinHandle<bool>,
@@ -132,16 +134,41 @@ impl Session {
         services: ServiceContext,
         game: Game,
         surface: abi::SurfaceInfo,
-    ) -> Result<Self, Failure> {
+        #[cfg(not(target_arch = "wasm32"))] presentation: (Option<super::gpu::Host>, abi::Extent),
+    ) -> Result<(Self, abi::SurfaceInfo), Failure> {
         let pc = matches!(game, Game::Pc(_));
         let shared = Arc::new(Shared::new(services, surface));
         let (commands, receiver) = sync_channel(QUEUE_CAPACITY);
         let worker_shared = Arc::clone(&shared);
+        #[cfg(not(target_arch = "wasm32"))]
+        let (ready, opened) = sync_channel(1);
         let worker = thread::Builder::new()
             .name("kid".into())
             .spawn(move || {
                 let completed = matches!(
-                    catch_unwind(AssertUnwindSafe(|| run(&worker_shared, receiver, game))),
+                    catch_unwind(AssertUnwindSafe(|| {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        let renderer = {
+                            // Create and destroy the hosted target on its owner thread.
+                            let mut negotiated = surface;
+                            let gpu = super::gpu::Renderer::open(
+                                presentation.0,
+                                &mut negotiated,
+                                presentation.1,
+                            )?;
+                            ready
+                                .send((negotiated, gpu.as_ref().map(|renderer| renderer.canvas)))
+                                .map_err(|_| std::io::Error::other("KID open cancelled"))?;
+                            gpu
+                        };
+                        run(
+                            &worker_shared,
+                            receiver,
+                            game,
+                            #[cfg(not(target_arch = "wasm32"))]
+                            renderer,
+                        )
+                    })),
                     Ok(Ok(()))
                 );
                 worker_shared.services.invalidate();
@@ -162,16 +189,39 @@ impl Session {
                     "could not start the KID worker",
                 )
             })?;
-        Ok(Self {
-            pc,
-            shared,
-            commands,
-            worker,
-        })
+        #[cfg(not(target_arch = "wasm32"))]
+        let Ok((surface, canvas)) = opened.recv() else {
+            let _ = worker.join();
+            return Err(worker_failure());
+        };
+        Ok((
+            Self {
+                pc,
+                #[cfg(not(target_arch = "wasm32"))]
+                canvas,
+                shared,
+                commands,
+                worker,
+            },
+            surface,
+        ))
     }
 
     pub(super) fn check_cancelled(&self) -> Result<(), Failure> {
         check_cancelled(&self.shared.services)
+    }
+
+    // Manager sends displayed raster coords. Keep hit tests in the original VM
+    // space; pushing a button in the letterbox must not activate a story choice.
+    pub(super) fn point(&self, x: f64, y: f64) -> Option<(i32, i32)> {
+        if !x.is_finite() || !y.is_finite() {
+            return None;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(canvas) = self.canvas {
+            return super::gpu::logical_point(canvas, [x as f32, y as f32]);
+        }
+        Some((x.floor() as i32, y.floor() as i32))
     }
 
     pub(super) fn motion(&self, x: i32, y: i32) {
@@ -232,7 +282,12 @@ impl Session {
     }
 }
 
-fn run(shared: &Shared, commands: Receiver<Command>, mut game: Game) -> std::io::Result<()> {
+fn run(
+    shared: &Shared,
+    commands: Receiver<Command>,
+    mut game: Game,
+    #[cfg(not(target_arch = "wasm32"))] mut renderer: Option<super::gpu::Renderer>,
+) -> std::io::Result<()> {
     let start = Instant::now();
     let mut generation = 0u64;
     let mut paused = false;
@@ -283,6 +338,10 @@ fn run(shared: &Shared, commands: Receiver<Command>, mut game: Game) -> std::io:
                 };
             }
             generation = generation.checked_add(1).expect("kid generation overflow");
+            #[cfg(not(target_arch = "wasm32"))]
+            if renderer.is_some() {
+                *game.layers() = Some(super::gpu::Layers::default());
+            }
             let next = Published {
                 generation,
                 timestamp_ns: u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX),
@@ -290,7 +349,22 @@ fn run(shared: &Shared, commands: Receiver<Command>, mut game: Game) -> std::io:
                     .render(action.take(), Some(&shared.services.cancelled))
                     .inspect_err(|e| eprintln!("KID frame {generation}: {e}"))?,
             };
-            *shared.published.lock().unwrap() = Some(next);
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(renderer) = &mut renderer {
+                renderer
+                    .submit(
+                        generation,
+                        game.layers().take().unwrap_or_default(),
+                        next.pixels,
+                    )
+                    .inspect_err(|e| eprintln!("KID GPU frame {generation}: {e}"))?;
+            } else {
+                *shared.published.lock().unwrap() = Some(next);
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                *shared.published.lock().unwrap() = Some(next);
+            }
             dirty = false;
         }
         if game.ended() {

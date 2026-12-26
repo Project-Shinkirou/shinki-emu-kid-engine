@@ -28,3 +28,16 @@ PCM to Manager. For headless playback select --audio-device nullaudiodevice.
 When no output service is present the mixer runs on a clocked null sink.
 
 GPL-3.0-only. See LICENSE-GPL-3.0 and THIRD_PARTY_NOTICES.md.
+
+## Rendering
+
+On native hosts that expose the Manager GPU scene service, KID submits
+SC3 backgrounds and actors, and ordinary BIP layers and title artwork, as
+independent textures. The requested raster size can reach 4096 × 4096.
+Resource filtering is optional and applies to eligible individual uploads.
+Text, menus, masks and non-sprite effects remain at guest resolution, and
+raster-only frames (such as movies) are never submitted for asset filtering.
+
+The VM keeps its original 800 × 600 or 480 × 272 CPU surface for snapshots
+and input. Without the GPU service, and on Web, presentation uses the native
+CPU path. Clicks in the letterbox do not activate choices.

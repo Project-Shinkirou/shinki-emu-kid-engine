@@ -133,12 +133,23 @@ impl Game {
                 draws.push((reg(34), group, id));
             }
         }
+        let mut gpu = if include_system {
+            self.gpu_layers.take()
+        } else {
+            None
+        };
+        if let Some(plan) = &mut gpu {
+            plan.clear([self.fill; 3]);
+        }
         let actor_pass = self.transition.drawing_actors();
         if actor_pass {
-            self.draw_background(background, pixels, previous);
+            self.draw_background(background, pixels, previous, gpu.as_mut());
+            if let Some(plan) = &mut gpu {
+                plan.seal(pixels);
+            }
             self.transition.draw_actors(pixels);
         } else if background == 0 {
-            self.draw_background(0, pixels, None);
+            self.draw_background(0, pixels, None, gpu.as_mut());
         }
         // Direct slot restoration can supply artwork without a task list.
         for &(id, _, _) in &actors {
@@ -157,12 +168,15 @@ impl Game {
                 continue;
             }
             if task == background {
-                self.draw_background(task, pixels, previous);
+                self.draw_background(task, pixels, previous, gpu.as_mut());
             } else if Some(task) == temporary {
-                self.draw_background(task, pixels, None);
+                self.draw_background(task, pixels, None, gpu.as_mut());
             } else if let Some(&(_, actor, temporary)) = actors.iter().find(|a| a.0 == task) {
-                self.draw_actor(pixels, actor, task, temporary);
+                self.draw_actor(pixels, actor, task, temporary, gpu.as_mut());
             } else if Some(task) == text_task {
+                if let Some(plan) = &mut gpu {
+                    plan.seal(pixels);
+                }
                 super::window::draw_text(
                     pixels,
                     &mut self.font,
@@ -178,14 +192,28 @@ impl Game {
                     self.surfaces.mode,
                 )?;
             } else if include_system {
+                if let Some(plan) = &mut gpu {
+                    plan.seal(pixels);
+                }
                 self.surfaces
                     .draw_task(&self.state, task, pixels, self.extended);
             }
         }
+        if let Some(mut plan) = gpu {
+            plan.seal(pixels);
+            self.gpu_layers = Some(plan);
+        }
         Ok(())
     }
 
-    fn draw_actor(&self, pixels: &mut [u8], (image, position): &Actor, task: i32, temporary: bool) {
+    fn draw_actor(
+        &self,
+        pixels: &mut [u8],
+        (image, position): &Actor,
+        task: i32,
+        temporary: bool,
+        gpu: Option<&mut crate::host::gpu::Layers>,
+    ) {
         let Some(anchor) = anchor(*position) else {
             return;
         };
@@ -196,6 +224,14 @@ impl Game {
         }
         let x = field(32).map_or(anchor - image.w as i32 / 2, |v| v >> 16);
         let y = field(33).map_or(600 - image.h as i32, |v| v >> 16);
+        if let Some(plan) = gpu {
+            // A plain actor (0x8000) uses source alpha. Other effects remain native.
+            if flags & 0x1f7000 == 0 && !self.surfaces.mode.low_color() {
+                plan.push(image, (x, y), 255, true);
+            } else {
+                plan.seal(pixels);
+            }
+        }
         if self.extended
             && self
                 .surfaces
