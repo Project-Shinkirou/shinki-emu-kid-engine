@@ -3,12 +3,12 @@
   "android_context": "optional",
   "implementations": [
     {
-      "family_id": "kid-sc3",
-      "plugin_id": "shinki.emu.kid-sc3"
-    },
-    {
       "family_id": "kid-bip",
       "plugin_id": "shinki.emu.kid-bip"
+    },
+    {
+      "family_id": "kid-sc3",
+      "plugin_id": "shinki.emu.kid-sc3"
     }
   ]
 }
