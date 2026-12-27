@@ -250,8 +250,12 @@ mod native {
             .iter_mut()
             .zip(pixels.as_chunks::<4>().0)
         {
-            let alpha = if dest[..3] == src[..3] { 0 } else { 255 };
-            *dest = [src[0], src[1], src[2], alpha];
+            // Compare RGB lanes together so the loop can vectorize. Source
+            // and base alpha do not participate in this binary coverage mask.
+            let rgb = u32::from_le_bytes(*src) & 0x00ff_ffff;
+            let base_rgb = u32::from_le_bytes(*dest) & 0x00ff_ffff;
+            let alpha = if base_rgb == rgb { 0 } else { 0xff00_0000 };
+            *dest = (rgb | alpha).to_le_bytes();
         }
         Some((mask.into(), BlendMode::Alpha))
     }
@@ -324,6 +328,27 @@ mod native {
                 assert_eq!(logical_point(canvas, point), Some((123, 67)));
                 assert_eq!(logical_point(canvas, [0., 1080.]), None);
                 assert_eq!(logical_point(canvas, [3840., 1080.]), None);
+            }
+        }
+
+        #[test]
+        fn overlay_matches_rgb_reference_across_vector_boundaries() {
+            for count in [1, 3, 4, 7, 8, 15, 16, 17, 480 * 272] {
+                let base: Vec<u8> = (0..4 * count).map(|i| (i * 31) as u8).collect();
+                let mut source = base.clone();
+                for (i, pixel) in source.chunks_exact_mut(4).enumerate() {
+                    pixel[i % 4] ^= 0x80;
+                }
+                let (mask, blend) = overlay(Some(base.clone()), Arc::new(source.clone())).unwrap();
+                assert!(matches!(blend, BlendMode::Alpha));
+                for ((before, after), out) in base
+                    .chunks_exact(4)
+                    .zip(source.chunks_exact(4))
+                    .zip(mask.as_ref().chunks_exact(4))
+                {
+                    assert_eq!(out[..3], after[..3]);
+                    assert_eq!(out[3], if before[..3] == after[..3] { 0 } else { 255 });
+                }
             }
         }
 

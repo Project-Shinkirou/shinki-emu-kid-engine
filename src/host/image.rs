@@ -269,24 +269,59 @@ impl Image {
         [sx, sy, w, h]: [i32; 4],
         opacity: u8,
     ) {
-        if stride == 0 || w <= 0 || h <= 0 {
+        if stride == 0 || w <= 0 || h <= 0 || opacity == 0 {
             return;
         }
-        for (j, dst) in screen.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-            let dx = ((j % stride) as i64 - i64::from(x)) * 16 + i64::from(sx);
-            let dy = ((j / stride) as i64 - i64::from(y)) * 16 + i64::from(sy);
-            if !(0..i64::from(w)).contains(&dx) || !(0..i64::from(h)).contains(&dy) {
-                continue;
-            }
-            let px = dx * self.w as i64 / i64::from(w);
+        // Solve 0 <= (pixel - origin) * 16 + offset < span on each axis.
+        // Both edges round up, including for negative fractional displacements.
+        let bounds = |origin: i32, offset: i32, span: i32, limit: usize| {
+            let edge = |v: i32| {
+                let delta = (i64::from(v) - i64::from(offset) + 15) >> 4;
+                ((i64::from(origin) + delta).max(0) as usize).min(limit)
+            };
+            edge(0)..edge(span)
+        };
+        let pixels = screen.as_chunks_mut::<4>().0;
+        let cols = bounds(x, sx, w, stride);
+        if cols.is_empty() {
+            return;
+        }
+        for row in bounds(y, sy, h, pixels.len().div_ceil(stride)) {
+            let dy = (row as i64 - i64::from(y)) * 16 + i64::from(sy);
             let py = dy * self.h as i64 / i64::from(h);
-            let pos = (py as usize * self.w + px as usize) * 4;
-            let alpha = (u32::from(self.rgba[pos + 3]) * u32::from(opacity) + 127) / 255;
-            for (c, &v) in dst[..3].iter_mut().zip(&self.rgba[pos..pos + 3]) {
-                *c = ((u32::from(v) * alpha + u32::from(*c) * (255 - alpha) + 127) / 255) as u8;
+            let start = row * stride;
+            // The caller may supply a partial last row.
+            for col in cols.start..cols.end.min(pixels.len() - start) {
+                let dx = (col as i64 - i64::from(x)) * 16 + i64::from(sx);
+                let px = dx * self.w as i64 / i64::from(w);
+                let pos = (py as usize * self.w + px as usize) * 4;
+                let alpha = (u32::from(self.rgba[pos + 3]) * u32::from(opacity) + 127) / 255;
+                let dst = &mut pixels[start + col];
+                for (c, &v) in dst[..3].iter_mut().zip(&self.rgba[pos..pos + 3]) {
+                    *c = ((u32::from(v) * alpha + u32::from(*c) * (255 - alpha) + 127) / 255) as u8;
+                }
             }
         }
     }
+}
+
+#[test]
+fn viewport_clips_fractional_edges_and_preserves_destination_alpha() {
+    let image = Image {
+        w: 2,
+        h: 1,
+        rgba: vec![10, 20, 30, 255, 40, 50, 60, 255],
+    };
+    let mut screen = [7; 22];
+    // At x = 1 and 2, source coordinates are 15/32 and 31/32.
+    // Both rows intersect, but the last row is one pixel short.
+    image.viewport(&mut screen, 3, (0, 0), [-1, 0, 32, 17], 255);
+    assert_eq!(
+        screen,
+        [
+            7, 7, 7, 7, 10, 20, 30, 7, 40, 50, 60, 7, 7, 7, 7, 7, 10, 20, 30, 7, 7, 7
+        ]
+    );
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
