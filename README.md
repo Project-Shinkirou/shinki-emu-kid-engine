@@ -22,6 +22,17 @@ the game font or Noto Sans JP, and portable image and audio decoders.
 The portable path also decodes 8-bit JPEG XR with alpha. Unsupported CPS images retain the existing missing-image behavior. Movies using
 an external FFmpeg executable are intended for desktop hosts.
 
+Both logical cores expose the optional `shinki.emu.vfs` v1 browser for
+native directories and read-only file trees. SC3 indexes LNK banks and
+BIP indexes AFS banks. Unnamed members retain their numbered position.
+Raw reads use the game loader's bytes, including LND expansion. Image
+and audio conversion use the existing decoders. Unsupported PC BIP
+atlases remain available as raw files with separate T2P thumbnails.
+
+Run `cargo test --locked --lib vfs` for synthetic archive tests. To include
+local media checks, set `KID_SC3_ROOT` and `KID_BIP_ROOT` to game directories
+and append `-- --include-ignored`.
+
 Build with cargo build --locked --release --lib. Run cargo test --locked.
 Sample-dependent tests require local inputs. Kira submits stereo 48 kHz
 PCM to Manager. For headless playback select --audio-device nullaudiodevice.

@@ -359,6 +359,21 @@ pub fn tim2(data: &[u8]) -> Result<Surface> {
     let start = short(pic, 12)?;
     let entries = short(pic, 14)?;
     let palette_format = pic[18];
+    // PC AFS thumbnails use direct RGBA32 instead of the indexed PSP variant.
+    if pic[19] == 3 && entries == 0 && clut_len == 0 {
+        let end = start.checked_add(bytes).ok_or_else(invalid)?;
+        if start < 48 || end > size || size > pic.len() {
+            return Err(invalid());
+        }
+        let mut surface = dimensions(short(pic, 20)?, short(pic, 22)?)?;
+        let len = surface.pixels.len();
+        let pixels = pic[start..end].get(..len).ok_or_else(invalid)?;
+        surface.pixels.copy_from_slice(pixels);
+        for alpha in surface.pixels.iter_mut().skip(3).step_by(4) {
+            *alpha = alpha.saturating_mul(2);
+        }
+        return Ok(surface);
+    }
     if start < 48
         || size > pic.len()
         || pic[19] != 5

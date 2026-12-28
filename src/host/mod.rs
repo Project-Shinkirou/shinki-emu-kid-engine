@@ -16,6 +16,7 @@ mod map;
 mod matte;
 mod message;
 mod tracks;
+mod vfs;
 
 use session::{Command, Session};
 use shinki_emu_abi as abi;
@@ -574,6 +575,11 @@ unsafe extern "C" fn resolve_v1<const BIP: bool>(
     version: u32,
     output: *mut *const c_void,
 ) -> abi::Status {
+    if version == abi::VFS_VERSION && unsafe { name.as_slice(128) } == Ok(abi::VFS_EXTENSION) {
+        let table = if BIP { &vfs::BIP } else { &vfs::SC3 };
+        unsafe { output.write(ptr::from_ref(table).cast()) };
+        return abi::OK;
+    }
     if version == 1 && unsafe { name.as_slice(128) } == Ok(abi::MULTI_CORE_EXTENSION) {
         unsafe { output.write(ptr::from_ref(&DIRECTORY.0).cast()) };
         return abi::OK;

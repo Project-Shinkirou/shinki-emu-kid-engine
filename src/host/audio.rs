@@ -397,7 +397,7 @@ impl Audio {
         }
         Ok(())
     }
-    fn decode_pc(
+    pub(super) fn decode_pc(
         data: &[u8],
         cancel: &AtomicBool,
     ) -> io::Result<kira::sound::static_sound::StaticSoundData> {
