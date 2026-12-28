@@ -26,8 +26,9 @@ Both logical cores expose the optional `shinki.emu.vfs` v1 browser for
 native directories and read-only file trees. SC3 indexes LNK banks and
 BIP indexes AFS banks. Unnamed members retain their numbered position.
 Raw reads use the game loader's bytes, including LND expansion. Image
-and audio conversion use the existing decoders. Unsupported PC BIP
-atlases remain available as raw files with separate T2P thumbnails.
+and audio conversion use the existing decoders. PC BIP resources support PNGFILE2
+base planes and PNGFILE3 title textures. See [PC startup coverage](docs/coverage/pc-bip.md).
+A resource match alone does not establish a playable script.
 
 Run `cargo test --locked --lib vfs` for synthetic archive tests. To include
 local media checks, set `KID_SC3_ROOT` and `KID_BIP_ROOT` to game directories

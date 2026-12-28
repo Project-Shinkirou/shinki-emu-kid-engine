@@ -1,4 +1,5 @@
 use crate::{Result, invalid, word};
+pub(crate) mod pc_png;
 
 /// Unpremultiplied RGBA. External archive indices and texture variants are
 /// resolved before calling these decoders.
@@ -359,6 +360,17 @@ pub fn tim2(data: &[u8]) -> Result<Surface> {
     let start = short(pic, 12)?;
     let entries = short(pic, 14)?;
     let palette_format = pic[18];
+    // PC UI textures store a cropped PNG in place of the usual TIM2 pixels.
+    // The size fields count the PNGFILE record alone, excluding the TIM2 header.
+    if start == 48 && pic[19] == 3 && pic[start..].starts_with(b"PNGFILE3") {
+        if bytes != size || clut_len != 0 || entries != 0 {
+            return Err(invalid());
+        }
+        let mut out = dimensions(short(pic, 20)?, short(pic, 22)?)?;
+        let record = pic[start..].get(..bytes).ok_or_else(invalid)?;
+        pc_png::place(&mut out, record, 0, 0)?;
+        return Ok(out);
+    }
     // PC AFS thumbnails use direct RGBA32 instead of the indexed PSP variant.
     if pic[19] == 3 && entries == 0 && clut_len == 0 {
         let end = start.checked_add(bytes).ok_or_else(invalid)?;

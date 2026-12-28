@@ -119,9 +119,24 @@ pub(super) struct Title {
 }
 impl Title {
     pub(super) fn load(base: &Path, directory: &Directory) -> io::Result<Option<Self>> {
-        if directory.title_backgrounds.iter().all(|&id| id == 0) {
-            return Ok(None);
-        }
+        // PC titles may store the initial background directly in the UI bank.
+        // Never substitute an arbitrary graphics member for a missing init ID.
+        let background = if directory.title_backgrounds.iter().all(|&id| id == 0) {
+            if !base.join("bgmpc.afs").is_file() {
+                return Ok(None);
+            }
+            let Some(bytes) = super::screens::bundle(base, b"TT_BG0.T2P")? else {
+                return Ok(None);
+            };
+            let surface = crate::texture::tim2(&bytes)?;
+            Some(std::sync::Arc::new(Image {
+                w: surface.width,
+                h: surface.height,
+                rgba: surface.pixels,
+            }))
+        } else {
+            None
+        };
         let Some(bytes) = super::screens::bundle(base, b"TITLE.BIP")? else {
             return Ok(None);
         };
@@ -140,7 +155,7 @@ impl Title {
             prompt: image(1)?,
             copyright: image(2)?.into(),
             logo: image(3)?.into(),
-            background: None,
+            background,
             music_started: false,
             page: None,
             cursor: 0,
@@ -367,7 +382,9 @@ impl Title {
 }
 impl Player {
     pub(super) fn invalidate_title_background(&mut self) {
-        if let Some(title) = self.title.as_mut() {
+        if self.directory.title_backgrounds.iter().any(|&id| id != 0)
+            && let Some(title) = self.title.as_mut()
+        {
             title.background = None;
         }
     }
@@ -1371,5 +1388,29 @@ fn options_restart() -> io::Result<()> {
         "25 editor returns, positions={:?}, alpha={}",
         p.positions, p.settings.window_alpha
     );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a local PC BIP game directory"]
+fn pc_startup_title_resources() -> io::Result<()> {
+    let root = std::path::PathBuf::from(std::env::var_os("KID_BIP_ROOT").unwrap());
+    let base = root.join("File");
+    let bundle = super::screens::bundle(&base, b"TITLE.BIP")?.unwrap();
+    for (n, (w, h)) in [(512, 1024), (512, 64), (476, 229), (168, 416), (168, 416), (32, 128)]
+        .into_iter().enumerate()
+    {
+        let image = super::screens::picture(&bundle, n)?;
+        assert_eq!((image.w, image.h), (w, h));
+        assert!(image.rgba.chunks_exact(4).any(|p| p[3] != 0));
+    }
+    let title = Title::load(&base, &Directory::load(&base)?)?.unwrap();
+    let bg = title.background.unwrap();
+    assert_eq!((bg.w, bg.h), (640, 448));
+    for bank in ["bg.afs", "ev.afs", "chr.afs"] {
+        let mut bundle = super::Bundle::open(&base.join(bank))?;
+        let (image, _) = bundle.decode(0)?;
+        assert!(image.w >= 640 && image.h >= 448);
+    }
     Ok(())
 }

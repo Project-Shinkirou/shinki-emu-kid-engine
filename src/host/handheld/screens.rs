@@ -55,7 +55,12 @@ pub(super) fn atlas(data: &[u8], index: usize) -> io::Result<Image> {
     bitmap(data, index, true)
 }
 fn bitmap(data: &[u8], index: usize, tile: bool) -> io::Result<Image> {
-    let src = texture::gim_bitmap(texture::member(data, index)?, tile)?;
+    let member = texture::member(data, index)?;
+    let src = if member.starts_with(b"TIM2") {
+        texture::tim2(member)?
+    } else {
+        texture::gim_bitmap(member, tile)?
+    };
     Ok(Image {
         w: src.width,
         h: src.height,

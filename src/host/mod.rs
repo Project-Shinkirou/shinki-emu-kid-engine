@@ -313,7 +313,17 @@ unsafe extern "C" fn open<const BIP: bool>(
         };
         let mut services = Session::services(request.session_epoch, request.host.cancellation);
         session::check_cancelled(&services)?;
-        let mut game = load_game::<BIP>(path)?;
+        let mut game = load_game::<BIP>(path).map_err(|error| {
+            if BIP && error.status == abi::NO_MATCH && [path.to_owned(), path.join("File")].iter().any(|dir| {
+                dir.join("file.dir").is_file() && dir.join("bgmpc.afs").is_file()
+                    && dir.join("mac.afs").metadata().is_ok_and(|m| m.is_file() && m.len() == 0)
+            }) {
+                Failure::new(abi::UNSUPPORTED, "KID_PC_SCRIPT_UNAVAILABLE",
+                    "PC resources are readable but mac.afs is empty. This core needs a standalone startup script.")
+            } else {
+                error
+            }
+        })?;
         // Session::stop joins the game worker. Dropping its mixer joins the
         // audio worker before the host releases the request service context.
         let sink = unsafe { shinki_emu_sdk::host_audio::HostAudioSink::from_request(request) }

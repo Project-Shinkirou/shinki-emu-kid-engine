@@ -55,9 +55,12 @@ fn mount_banks<R: Read + Seek + 'static>(
     let prefix = if kind == Kind::Afs {
         ["", "USRDIR/", "PSP_GAME/USRDIR/", "File/"]
             .into_iter()
-            .find(|dir| {
+            .find_map(|dir| {
                 let script = format!("{dir}mac.afs");
-                entries.iter().any(|e| e.path == script)
+                entries
+                    .iter()
+                    .find(|e| e.path.eq_ignore_ascii_case(&script))
+                    .map(|e| &e.path[..dir.len()])
             })
             .ok_or(io::ErrorKind::NotFound)?
     } else {
@@ -73,6 +76,9 @@ fn mount_banks<R: Read + Seek + 'static>(
         entries: vec![],
         cache: ReadCache::default(),
     };
+    let names_pc = names
+        .iter()
+        .any(|name| name.eq_ignore_ascii_case("bgmpc.afs"));
     names.sort();
     let mut used = HashSet::new();
     for bank in names {
@@ -117,20 +123,8 @@ fn mount_banks<R: Read + Seek + 'static>(
             bank
         };
         let mut names = HashSet::new();
-        let mut tiles = matches!(stem.to_ascii_lowercase().as_str(), "bg" | "ev" | "chr");
-        if tiles
-            && let Some(first) = archive
-                .entries
-                .iter()
-                .find(|item| item.name.to_ascii_lowercase().ends_with(b".bip") && item.size >= 4)
-        {
-            // PC banks with raw BIP section tables use a different atlas.
-            // Keep these raw and expose their companion T2P thumbnails.
-            let mut head = [0; 4];
-            archive.reader.seek(SeekFrom::Start(first.offset))?;
-            archive.reader.read_exact(&mut head)?;
-            tiles = !(5..=256).contains(&word(&head));
-        }
+        let tiles = matches!(stem.to_ascii_lowercase().as_str(), "bg" | "ev" | "chr");
+        let pc_ui = stem.eq_ignore_ascii_case("etc") && names_pc;
         for (index, item) in archive.entries.iter().enumerate() {
             let (decoded, _, bad) = encoding_rs::SHIFT_JIS.decode(&item.name);
             let mut name = decoded.replace('\\', "/");
@@ -162,6 +156,7 @@ fn mount_banks<R: Read + Seek + 'static>(
             {
                 "cps" | "prt" | "jxr" | "gim" | "tm2" | "t2p" => vec![Format::Png],
                 "bip" if tiles => vec![Format::Png],
+                "bip" if pc_ui && !name.eq_ignore_ascii_case("SSE.BIP") => vec![Format::Png],
                 "waf" | "wav" | "ogg" | "adx" | "ahx" | "aac" => vec![Format::Wav],
                 _ => vfs::formats_for(&name),
             };
@@ -217,7 +212,16 @@ impl<R: Read + Seek> ReadOnlyVfs for Banks<R> {
             match format {
                 Format::Raw => Ok(data),
                 Format::Png if meta.path.to_ascii_lowercase().ends_with(".bip") => {
-                    let image = texture::tiles(&bip::decompress(&data)?, 0)?;
+                    let image = if texture::pc_png::is_atlas(&data) {
+                        texture::pc_png::atlas(&data)?
+                    } else {
+                        let unpacked = bip::decompress(&data)?;
+                        if texture::member(&unpacked, 0).is_ok_and(|s| s.starts_with(b"TIM2")) {
+                            texture::tim2_member(&unpacked, 0)?
+                        } else {
+                            texture::tiles(&unpacked, 0)?
+                        }
+                    };
                     vfs::png(image.width as u32, image.height as u32, &image.pixels)
                 }
                 Format::Png if meta.path.to_ascii_lowercase().ends_with(".t2p") => {
@@ -314,6 +318,43 @@ mod tests {
                 );
                 assert_eq!(fs.read(file.id, fmt, 0, &mut buf).unwrap(), 4);
                 assert_eq!(&buf, magic);
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires local PC BIP resources"]
+    fn pc_startup_banks() {
+        let root = std::env::var_os("KID_BIP_ROOT").unwrap();
+        let fs = browser(&super::super::BIP_API, Path::new(&root));
+        let entries = fs.entries().unwrap();
+        for name in [
+            "etc/KID_LOGO.T2P",
+            "etc/TT_BG0.T2P",
+            "etc/TT_BG1.T2P",
+            "etc/TITLE.BIP",
+            "etc/OPTION.BIP",
+            "etc/TEXT.BIP",
+            "bg/BG_00.BIP",
+            "chr/CHR_99.BIP",
+            "ev/EV_PR01A.BIP",
+        ] {
+            let file = entries
+                .iter()
+                .find(|e| e.path == format!("logical/{name}"))
+                .unwrap();
+            let mut bytes = [0; 24];
+            assert_eq!(
+                fs.read(file.id, Format::Png, 0, &mut bytes).unwrap(),
+                24,
+                "{name}"
+            );
+            assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
+            let w = u32::from_be_bytes(bytes[16..20].try_into().unwrap());
+            let h = u32::from_be_bytes(bytes[20..24].try_into().unwrap());
+            eprintln!("{name}: {w} x {h}");
+            if name == "etc/KID_LOGO.T2P" {
+                assert_eq!((w, h), (640, 480));
             }
         }
     }

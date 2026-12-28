@@ -40,12 +40,16 @@ impl Bundle {
     }
     fn decode(&mut self, id: usize) -> io::Result<(Image, Planes)> {
         let index = *self.graphics.get(id).ok_or_else(invalid)?;
-        let data = decompress(&self.archive.read(index)?)?;
+        let raw = self.archive.read(index)?;
         let convert = |im: texture::Surface| Image {
             w: im.width,
             h: im.height,
             rgba: im.pixels,
         };
+        if texture::pc_png::is_atlas(&raw) {
+            return Ok((convert(texture::pc_png::atlas(&raw)?), Planes::default()));
+        }
+        let data = decompress(&raw)?;
         let base = convert(texture::tiles(&data, 0)?);
         let mut planes = Planes::default();
         if crate::word(&data) == 10 {
