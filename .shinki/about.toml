@@ -33,3 +33,10 @@ license = "Apache-2.0"
 [[roukaku-legacy-media.clarify.files]]
 path = "../../../../LICENSE-APACHE"
 checksum = "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+
+# CoreKit README: SDK crates are GPL-3.0-only.
+[shinki-emu-resources.clarify]
+license = "GPL-3.0-only"
+[[shinki-emu-resources.clarify.files]]
+path = "../../../LICENSE-GPL-3.0"
+checksum = "fb981668c18a279e285fc4d83fba1e836cc84dd4daa73c9697d3cfd2d8aca6e0"
