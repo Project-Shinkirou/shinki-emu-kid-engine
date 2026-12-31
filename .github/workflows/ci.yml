@@ -39,10 +39,9 @@ jobs:
       targets: ${{ steps.platforms.outputs.targets }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        if: github.event_name == 'push' && github.ref_type == 'tag'
         with:
-          ref: refs/heads/main
-          fetch-depth: 0
+          ref: ${{ github.event_name == 'push' && github.ref_type == 'tag' && 'refs/heads/main' || github.sha }}
+          fetch-depth: ${{ github.event_name == 'push' && github.ref_type == 'tag' && '0' || '1' }}
           persist-credentials: false
       - name: Resolve release inputs
         id: release
@@ -83,20 +82,12 @@ jobs:
         shell: python
         run: |
           import json, os
-          rows = [
-              ("x86_64-pc-windows-msvc", "windows-2022", "standalone"),
-              ("x86_64-unknown-linux-gnu", "ubuntu-24.04", "standalone"),
-              ("aarch64-linux-android", "ubuntu-24.04", "standalone"),
-              ("x86_64-linux-android", "ubuntu-24.04", "standalone"),
-              ("aarch64-unknown-linux-ohos", "windows-2025", "signed-input"),
-              ("aarch64-apple-darwin", "macos-15", "standalone"),
-              ("x86_64-apple-darwin", "macos-15-intel", "standalone"),
-              ("aarch64-apple-ios", "macos-15", "signed-input"),
-              ("wasm32-unknown-emscripten", "ubuntu-24.04", "standalone"),
-          ]
+          import subprocess
+          inventory = subprocess.check_output(["git", "show", os.environ["GITHUB_SHA"] + ":.shinki/targets.json"])
+          rows = [(row["target"], row["runner"], row["mode"]) for row in json.loads(inventory)]
           if os.environ["GITHUB_REF_TYPE"] != "tag" or os.environ["GITHUB_EVENT_NAME"] != "push":
               if os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch" and os.environ.get("WEB_CANDIDATE") == "true":
-                  rows = [row for row in rows if row[0] == "wasm32-unknown-emscripten"]
+                  rows = [row for row in rows if row[0].startswith("wasm32-")]
               else:
                   rows = rows[:1]
           builds = [dict(target=t, runner=r, mode=m) for t, r, m in rows]
@@ -109,9 +100,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
-    uses: Project-Shinkirou/ShinkiEMU-CoreKit/.github/workflows/core-ci.yml@df6b96652c9a7f23f2545df878a3d6420396ad05
+    uses: Project-Shinkirou/ShinkiEMU-CoreKit/.github/workflows/core-ci.yml@0799e98441e2d7ae71405dd9f212df2a72a4225e
     with:
-      corekit-rev: df6b96652c9a7f23f2545df878a3d6420396ad05
+      corekit-rev: 0799e98441e2d7ae71405dd9f212df2a72a4225e
       platform-setup: true
       runner: ${{ matrix.runner }}
       target: ${{ matrix.target }}
@@ -131,9 +122,9 @@ jobs:
     permissions:
       contents: write
       actions: read
-    uses: Project-Shinkirou/ShinkiEMU-CoreKit/.github/workflows/core-publish.yml@df6b96652c9a7f23f2545df878a3d6420396ad05
+    uses: Project-Shinkirou/ShinkiEMU-CoreKit/.github/workflows/core-publish.yml@0799e98441e2d7ae71405dd9f212df2a72a4225e
     with:
-      corekit-rev: df6b96652c9a7f23f2545df878a3d6420396ad05
+      corekit-rev: 0799e98441e2d7ae71405dd9f212df2a72a4225e
       plugin-id: shinki.emu.kid-engine
       targets: ${{ needs.plan.outputs.targets }}
       artifact-pattern: '*-shinki.emu.kid-engine-*'
